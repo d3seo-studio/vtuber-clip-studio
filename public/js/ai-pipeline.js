@@ -35,7 +35,7 @@
         const ja = String(alias || "").trim();
         if (!ja || ja === zh || seen.has(ja)) continue;
         seen.add(ja);
-        hidden.push({ ja, zh: (C.NAME_SHORT_ZH && C.NAME_SHORT_ZH[ja]) || zh });
+        hidden.push({ ja, zh: (C.NAME_SHORT_ZH && C.NAME_SHORT_ZH[ja]) || (C.NAME_NICK_ZH && C.NAME_NICK_ZH[ja]) || zh });
       }
     }
     for (const [ja, zh] of Object.entries(C.NAME_NICK_ZH || {})) {
@@ -45,7 +45,8 @@
     }
     const all = items.concat(hidden);
     if (!all.length) return "（无特殊词表）";
-    return all.map((g) => `- ${g.ja} → ${g.zh}`).join("\n");
+    return "（人名/外号按表译：外号保持外号形式，不要展开成本名，不要按字面直译）\n" +
+      all.map((g) => `- ${g.ja} → ${g.zh}`).join("\n");
   }
 
   function normalizeFontStyle(raw) {

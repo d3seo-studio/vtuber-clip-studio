@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""VTuber Clip Studio · 本地下载助手 v1.1.0
+"""VTuber Clip Studio · 本地下载助手 v1.2.0
 
 双击运行本脚本（或命令行运行 python download-helper.py），保持窗口开着。
 回到网页版点「✂️ 一键开烤」即可自动下载视频并直接导入熟肉工作台。
@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 PORT = 8766
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CONFIG_PATH = Path.home() / ".vtuber_clip_studio_helper.json"
 DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "VTuberClipStudio"
 
@@ -177,10 +177,19 @@ def run_download(job_id: str, url: str, title: str, target_dir: Path):
         url,
     ]
     job.update(status="running", message="正在连接并下载视频...", download_dir=str(target_dir))
-    file_candidates: list[str] = []
-    try:
+    attempts = [
+        ([], "正在连接并下载视频..."),
+        (["--cookies-from-browser", "chrome"], "YouTube 要求登录验证，正在带 Chrome 登录态重试..."),
+        (["--cookies-from-browser", "edge"], "正在带 Edge 登录态重试..."),
+        (["--cookies-from-browser", "firefox"], "正在带 Firefox 登录态重试..."),
+    ]
+    for attempt_idx, (extra, label) in enumerate(attempts):
+      file_candidates: list[str] = []
+      log_lines: list[str] = []
+      job.update(status="running", progress=0, message=label)
+      try:
         proc = subprocess.Popen(
-            cmd,
+            cmd[:-1] + extra + cmd[-1:],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -213,7 +222,19 @@ def run_download(job_id: str, url: str, title: str, target_dir: Path):
                 job["progress"] = 99.0
                 job["message"] = "正在合并音视频..."
             job["log"] = line[-200:]
+            log_lines.append(line)
         proc.wait()
+        if proc.returncode != 0:
+            log_text = "\n".join(log_lines).lower()
+            needs_cookies = any(k in log_text for k in ("sign in", "cookies", "bot", "confirm you", "login"))
+            cookie_locked = any(k in log_text for k in ("could not copy", "permission denied", "database is locked", "failed to decrypt"))
+            if attempt_idx < len(attempts) - 1 and (needs_cookies or cookie_locked or attempt_idx > 0):
+                continue
+            if needs_cookies or cookie_locked:
+                job.update(status="error", message="下载失败：YouTube 要求登录验证，带浏览器登录态也没成功。请先在 Chrome 打开 YouTube 确认已登录，或关闭 Chrome 后再试一次。")
+                return
+            job.update(status="error", message=f"下载失败（{job.get('log', '请检查网络或视频链接')}）")
+            return
         if proc.returncode == 0:
             final_fp = _resolve_downloaded_file(target_dir, file_candidates, yt_id, started_at)
             if not final_fp:
@@ -230,12 +251,13 @@ def run_download(job_id: str, url: str, title: str, target_dir: Path):
                 mime=mime,
                 download_dir=str(target_dir),
             )
-        else:
-            job.update(status="error", message=f"下载失败（{job.get('log', '请检查网络或视频链接')}）")
-    except FileNotFoundError:
+            return
+      except FileNotFoundError:
         job.update(status="error", message="本机未检测到下载组件 yt-dlp，请先安装 yt-dlp 后再试")
-    except Exception as e:
+        return
+      except Exception as e:
         job.update(status="error", message=f"下载出错：{e}")
+        return
 
 
 class Handler(BaseHTTPRequestHandler):

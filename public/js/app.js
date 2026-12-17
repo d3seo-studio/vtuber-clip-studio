@@ -536,7 +536,7 @@
     const v = String((ping && ping.version) || "");
     if (!v) return true;
     const parts = v.split(".").map((x) => Number(x) || 0);
-    return parts[0] < 1 || (parts[0] === 1 && parts[1] < 1);
+    return parts[0] < 1 || (parts[0] === 1 && parts[1] < 2);
   }
 
   async function refreshHelperStatus(showFeedback) {
@@ -546,7 +546,7 @@
     const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
     if (ping && ping.ok && helperOutdated(ping)) {
       if (el) el.textContent = "⚠️ 本地下载助手版本旧：请重新下载最新版助手并重启（旧版下载完无法自动导入工作台）";
-      if (showFeedback) showToast("⚠️ 下载助手版本旧", "请点「⬇️ 下载本地助手」更新到 v1.1.0 后重启助手", { duration: 4200 });
+      if (showFeedback) showToast("⚠️ 下载助手版本旧", "请点「⬇️ 下载本地助手」更新到 v1.2.0 后重启助手", { duration: 4200 });
       return false;
     }
     if (ping && ping.ok) {
@@ -586,7 +586,7 @@
       return;
     }
     if (helperOutdated(ping)) {
-      setDlModalProgress(0, "⚠️ 本地下载助手版本旧", "旧版助手下载完无法自动导入工作台。请先关闭旧助手，重新下载最新版（v1.1.0）运行后再点重新下载。");
+      setDlModalProgress(0, "⚠️ 本地下载助手版本旧", "旧版助手下载完无法自动导入工作台。请先关闭旧助手，重新下载最新版（v1.2.0）运行后再点重新下载。");
       if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
       return;
     }

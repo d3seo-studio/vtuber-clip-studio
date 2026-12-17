@@ -1222,8 +1222,8 @@
 
   const BASE_PALETTE = {
   "YELLOW": [
-    "#FFE45C",
-    "#141414",
+    "#FFFFFF",
+    "#D9A400",
     72,
     7
   ],
@@ -1234,80 +1234,80 @@
     7
   ],
   "PINK": [
-    "#EE6496",
     "#FFFFFF",
+    "#EE6496",
     74,
     7
   ],
   "CYAN": [
-    "#38BEDC",
     "#FFFFFF",
+    "#38BEDC",
     74,
     7
   ],
   "BLUE": [
-    "#3278DC",
     "#FFFFFF",
+    "#3278DC",
     74,
     7
   ],
   "PURPLE": [
-    "#8C5AD8",
     "#FFFFFF",
+    "#8C5AD8",
     74,
     7
   ],
   "GREEN": [
-    "#18C028",
     "#FFFFFF",
+    "#18C028",
     74,
     7
   ],
   "ORANGE": [
-    "#F07810",
     "#FFFFFF",
+    "#F07810",
     74,
     7
   ],
   "RED": [
-    "#D81818",
     "#FFFFFF",
+    "#D81818",
     76,
     7
   ],
   "DARK": [
-    "#525A6E",
     "#FFFFFF",
+    "#525A6E",
     74,
     7
   ],
   "BLK_WHT": [
-    "#1E1E1E",
     "#FFFFFF",
+    "#141414",
     76,
     7
   ],
   "RED_EMP": [
-    "#D81818",
     "#FFFFFF",
+    "#D81818",
     88,
     8
   ],
   "RED_YEL_EMP": [
+    "#FFFFFF",
     "#D81818",
-    "#FFE020",
     86,
     8
   ],
   "YEL_RED_EMP": [
-    "#FFC800",
+    "#FFFFFF",
     "#D81818",
     86,
     8
   ],
   "YBIG": [
-    "#FFE45C",
-    "#141414",
+    "#FFFFFF",
+    "#D9A400",
     86,
     8
   ],

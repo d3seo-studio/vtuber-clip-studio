@@ -11,21 +11,21 @@
   "use strict";
 
   const DEFAULT_PALETTE = {
-    YELLOW: ["#FFE45C", "#141414", 72, 7],
+    YELLOW: ["#FFFFFF", "#D9A400", 72, 7],
     WHITE: ["#FFFFFF", "#141414", 72, 7],
-    PINK: ["#EE6496", "#FFFFFF", 74, 7],
-    CYAN: ["#38BEDC", "#FFFFFF", 74, 7],
-    BLUE: ["#3278DC", "#FFFFFF", 74, 7],
-    PURPLE: ["#8C5AD8", "#FFFFFF", 74, 7],
-    GREEN: ["#18C028", "#FFFFFF", 74, 7],
-    ORANGE: ["#F07810", "#FFFFFF", 74, 7],
-    RED: ["#D81818", "#FFFFFF", 76, 7],
-    DARK: ["#525A6E", "#FFFFFF", 74, 7],
-    BLK_WHT: ["#1E1E1E", "#FFFFFF", 76, 7],
-    RED_EMP: ["#D81818", "#FFFFFF", 88, 8],
-    RED_YEL_EMP: ["#D81818", "#FFE020", 86, 8],
-    YEL_RED_EMP: ["#FFC800", "#D81818", 86, 8],
-    YBIG: ["#FFE45C", "#141414", 86, 8],
+    PINK: ["#FFFFFF", "#EE6496", 74, 7],
+    CYAN: ["#FFFFFF", "#38BEDC", 74, 7],
+    BLUE: ["#FFFFFF", "#3278DC", 74, 7],
+    PURPLE: ["#FFFFFF", "#8C5AD8", 74, 7],
+    GREEN: ["#FFFFFF", "#18C028", 74, 7],
+    ORANGE: ["#FFFFFF", "#F07810", 74, 7],
+    RED: ["#FFFFFF", "#D81818", 76, 7],
+    DARK: ["#FFFFFF", "#525A6E", 74, 7],
+    BLK_WHT: ["#FFFFFF", "#141414", 76, 7],
+    RED_EMP: ["#FFFFFF", "#D81818", 88, 8],
+    RED_YEL_EMP: ["#FFFFFF", "#D81818", 86, 8],
+    YEL_RED_EMP: ["#FFFFFF", "#D81818", 86, 8],
+    YBIG: ["#FFFFFF", "#D9A400", 86, 8],
     WBIG: ["#FFFFFF", "#141414", 86, 8],
   };
 
@@ -105,12 +105,25 @@
   function unifyColors(items) {
     const list = items || [];
     const chromatic = [];
+    const STYLE_HUE = { RED: 0, ORANGE: 15, YELLOW: 30, GREEN: 60, CYAN: 95, BLUE: 112, PURPLE: 137, PINK: 160 };
     for (const it of list) {
       if (!it || it.custom_pri) continue;
       const pri = normalizeHexColor(it.pri_color);
-      if (!pri) continue;
-      const hsv = hexToHsv(pri);
+      if (!pri) {
+        // Style-only rows (no AI colour) drift too: cluster them by the
+        // style key's hue centre alongside pri_color rows.
+        const key = String(it.style || "").toUpperCase().replace(/_(1L|2L|BIG)$/, "");
+        if (key in STYLE_HUE) chromatic.push({ it, h: STYLE_HUE[key], styleOnly: true });
+        continue;
+      }
+      let hsv = hexToHsv(pri);
       if (!hsv) continue;
+      // Idempotent: already-unified rows are white fill + coloured outline;
+      // cluster by the outline hue, never wash them back to WHITE.
+      if (hsv.s < 55 && hsv.v > 200) {
+        const outHsv = hexToHsv(normalizeHexColor(it.out_color));
+        if (outHsv && outHsv.s >= 55) hsv = outHsv;
+      }
       if (hsv.s < 55 || hsv.v < 95 || (hsv.v < 130 && hsv.s < 90)) {
         const snap = snapColorToPalette(pri);
         it.pri_color = snap.color; it.out_color = snap.outline;
@@ -120,7 +133,11 @@
     }
     chromatic.sort((a, b) => a.h - b.h);
     const clusters = [];
-    for (const c of chromatic) {
+    // Anchor clusters on real AI colours first; style-only rows then join
+    // the nearest anchor within delta-H 28 instead of forming stray clusters.
+    const anchored = chromatic.filter((c) => !c.styleOnly);
+    const styleOnly = chromatic.filter((c) => c.styleOnly);
+    for (const c of anchored) {
       let best = null, bestDist = 1e9;
       for (const cl of clusters) {
         const med = cl.hues.slice().sort((a, b) => a - b)[cl.hues.length >> 1];
@@ -129,6 +146,20 @@
       }
       if (best && bestDist <= 12) { best.rows.push(c); best.hues.push(c.h); }
       else clusters.push({ rows: [c], hues: [c.h] });
+    }
+    for (const c of styleOnly) {
+      let best = null, bestDist = 1e9;
+      for (const cl of clusters) {
+        const med = cl.hues.slice().sort((a, b) => a - b)[cl.hues.length >> 1];
+        let dist = Math.abs(c.h - med); dist = Math.min(dist, 180 - dist);
+        if (dist < bestDist) { bestDist = dist; best = cl; }
+      }
+      if (best && bestDist <= 28) { best.rows.push(c); }
+      else {
+        let own = clusters.find((cl) => cl.styleOnlyHue === c.h);
+        if (!own) { own = { rows: [], hues: [c.h], styleOnlyHue: c.h }; clusters.push(own); }
+        own.rows.push(c);
+      }
     }
     // Merge wrap-around clusters (red hues near 0 and 179).
     if (clusters.length >= 2) {
@@ -173,9 +204,9 @@
       if (!it || !Array.isArray(it.spans)) continue;
       it.spans = it.spans.map((sp) => {
         const snap = snapColorToPalette(sp && (sp.color || sp.pri_color));
-        return { text: String((sp && sp.text) || ""), color: snap.color, outline: snap.outline };
+        return { text: String((sp && sp.text) || ""), color: "#FFFFFF", outline: snap.outline };
       });
-      if (new Set(it.spans.map((s) => s.color)).size < 2) delete it.spans;
+      if (new Set(it.spans.map((s) => s.outline)).size < 2) delete it.spans;
     }
     return list;
   }
@@ -196,7 +227,7 @@
     const joined = spans.map((sp) => sp.text).join("").replace(/\s+/g, "");
     const zh = String(it.zh || "").replace(/\\N/g, "").replace(/\s+/g, "");
     if (zh && joined !== zh) return null;
-    if (new Set(spans.map((sp) => sp.color)).size < 2) return null;
+    if (new Set(spans.map((sp) => sp.outline)).size < 2 && new Set(spans.map((sp) => sp.color)).size < 2) return null;
     return spans;
   }
 

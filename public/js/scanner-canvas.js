@@ -31,21 +31,21 @@
   };
 
   const BASE_PALETTE = {
-    "YELLOW": ["#FFE45C", "#141414", 72, 7],
+    "YELLOW": ["#FFFFFF", "#D9A400", 72, 7],
     "WHITE": ["#FFFFFF", "#141414", 72, 7],
-    "PINK": ["#EE6496", "#FFFFFF", 74, 7],
-    "CYAN": ["#38BEDC", "#FFFFFF", 74, 7],
-    "BLUE": ["#3278DC", "#FFFFFF", 74, 7],
-    "PURPLE": ["#8C5AD8", "#FFFFFF", 74, 7],
-    "GREEN": ["#18C028", "#FFFFFF", 74, 7],
-    "ORANGE": ["#F07810", "#FFFFFF", 74, 7],
-    "RED": ["#D81818", "#FFFFFF", 76, 7],
-    "DARK": ["#525A6E", "#FFFFFF", 74, 7],
-    "BLK_WHT": ["#1E1E1E", "#FFFFFF", 76, 7],
-    "RED_EMP": ["#D81818", "#FFFFFF", 88, 8],
-    "RED_YEL_EMP": ["#D81818", "#FFE020", 86, 8],
-    "YEL_RED_EMP": ["#FFC800", "#D81818", 86, 8],
-    "YBIG": ["#FFE45C", "#141414", 86, 8],
+    "PINK": ["#FFFFFF", "#EE6496", 74, 7],
+    "CYAN": ["#FFFFFF", "#38BEDC", 74, 7],
+    "BLUE": ["#FFFFFF", "#3278DC", 74, 7],
+    "PURPLE": ["#FFFFFF", "#8C5AD8", 74, 7],
+    "GREEN": ["#FFFFFF", "#18C028", 74, 7],
+    "ORANGE": ["#FFFFFF", "#F07810", 74, 7],
+    "RED": ["#FFFFFF", "#D81818", 76, 7],
+    "DARK": ["#FFFFFF", "#525A6E", 74, 7],
+    "BLK_WHT": ["#FFFFFF", "#141414", 76, 7],
+    "RED_EMP": ["#FFFFFF", "#D81818", 88, 8],
+    "RED_YEL_EMP": ["#FFFFFF", "#D81818", 86, 8],
+    "YEL_RED_EMP": ["#FFFFFF", "#D81818", 86, 8],
+    "YBIG": ["#FFFFFF", "#D9A400", 86, 8],
     "WBIG": ["#FFFFFF", "#141414", 86, 8],
   };
 
@@ -274,9 +274,6 @@
           const idx = row + x;
           if (!clean[idx]) continue;
           colCounts[x] += 1;
-          bandPx += 1;
-          if (V[idx] < 90) darkVCount += 1;
-          if (S[idx] > 75) { satCount += 1; satHues.push(H[idx]); }
         }
       }
       let peakX = 0;
@@ -296,6 +293,26 @@
       }
     }
 
+    if (px > 0 && maxX >= minX) {
+      for (let y = bandY0; y <= bandY1; y++) {
+        const row = y * w;
+        for (let x = minX; x <= maxX; x++) {
+          const idx = row + x;
+          if (!clean[idx]) continue;
+          // Interior only: background pixels hugging the white outline
+          // would otherwise dominate the hue median.
+          let nb = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx, ny = y + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && clean[ny * w + nx]) nb += 1;
+          }
+          if (nb < 7) continue;
+          bandPx += 1;
+          if (V[idx] < 90) darkVCount += 1;
+          if (S[idx] > 75) { satCount += 1; satHues.push(H[idx]); }
+        }
+      }
+    }
     // Exact port of local GPU `classify_color(fill_mask, hsv)`
     let color = "WHITE";
     if (bandPx >= Math.max(10, Math.round(total * 0.0002))) {

@@ -26,6 +26,79 @@
 
 ## 更新记录
 
+### v0.1.8 双包更新（2026-12-18，缓存 20261218e）
+
+# VTuber Clip Studio 更新日志（v0.1.8 完整合集）
+
+基线版本：复核控件隐藏更新之后（本地 GPU 版 `45cadc3` → `ce8a08a`；纯网页版 `4a9c857` → `2620abc`）
+
+---
+
+## 一、本地 GPU 版（`local_gpu_v0.1.8_full.patch.txt`）
+
+### 1. 版本号与混合模式自动查错升级（v0.1.8）
+- **版本号升级**：`APP_VERSION` 升级至 `0.1.8`（`app.py`）。
+- **无语义 OCR 噪声自动标红 + 一键删除**（`engine/llm.py`、`app.py`、`static/index.html`、`static/style.css`、`static/app.js`）：
+  - 新增本地规则 `_is_pure_ocr_noise()` 与模型端 `[NOISE:...]` 解析，Stage 3.5 自动区分互斥的 `noise_ids`（纯界面杂字/乱码/无语义噪声，红色 `.noise-row` / `.noise-badge`，最多 40 条）与 `warnings`（含噪声但仍有语义、建议视觉复核，黄色，最多 15 条）。
+  - 工作台与总览卡片新增「一键删除红色噪声」按钮（`#btnDeleteNoiseSubs`、`#btnWbDeleteNoise`），支持撤销（复用 `deleteSubsByIds`）；`/api/projects` 新增 `noise_count` 统计。
+  - 修复 `isHybrid` 判定包含 `local_ocr`，编辑 `.ja-input` 或应用视觉复核后自动清除对应行的 `noise` 与 `warning` 标记。
+
+### 2. 60fps / 奇数 ROI 错位与 AV1 边界精修修复（`engine/scanner.py`）
+- 修复 FFmpeg 裁剪偶数对齐（`_scale_roi_box`）与 `format=bgr24,crop=...` 像素对齐问题，解决 `full_frame` / `wide_bottom` 高帧率下偶发 0 条或画面错位。
+- 修复 `_refine_event_boundaries` 在 AV1 解码失败时误收缩时间戳的问题。
+
+### 3. 跨帧率稳定分段 + 粗扫环状缓存边界精修（Coarse-to-Fine）
+- **锁定锚点防串段**：移除容易在 15/30/60fps 下把相邻字幕串成一条的 `prev_mask` 链式比较；改为仅在字幕出现前 `0.10s` 渐入期更新锁定锚点，统一 `eff_iou_thr`（默认 `0.38`）、`flicker_tol = 0.15s` 与物理时长门槛 `min_sub_dur`。
+- **单遍零 Seek 粗扫 + 环状缓存二分精修**：高精度模式下流式解码期间保持 `5fps` 稳定分段，仅在字幕出现 / 消失 / 切换边界对短期环状缓存（`~0.45s` ROI 帧）做二分精修（`±0.03s`），严格在粗扫阶段做 `min_sub_dur` 过滤（防止 1 帧闪动在精修后复活），并带相邻事件中点防重叠保护。
+- **扫描精度 UI 精简为 2 档**（`static/index.html`、`static/app.js`）：
+  - **默认档（5fps 标准快扫）**
+  - **高精度档（5fps 稳定分段 + 逐帧边界精修）**
+  - 自动兼容旧配置保存的任意 `scan_fps`（`> 5.5` 自动归入高精度档，`<= 5.5` 归入默认档）。
+
+---
+
+## 二、纯网页版（`pure_web_v0.1.8_full.patch.txt`）
+
+### 1. 浏览器端锁定锚点分段 + 5fps 粗扫边界精修（`public/js/scanner-canvas.js`）
+- 与本地 GPU 版完全对齐锁定锚点分段逻辑（移除 `prevMask` 链式吞并，`effIouThr = clamp(iouThr - 0.32, 0.28, 0.58)`，`anchorLockSec = 0.10`，`flickerTol = 0.15`，统一 `keepFloor = minSubDur`）。
+- **两档条数 1:1 锁定**：默认档（`5fps` 极速扫描，不做额外 seek 精修）与高精度档（`5fps` 稳定分段 + 仅在字幕起止边界做 4 步二分精修，误差 `±0.02s`）切出的字幕条数完全一致，彻底消除高低档条数跳动。
+
+### 2. 扫描精度 UI 精简为 2 档（`public/index.html`、`public/js/app.js`）
+- 顶部快捷下拉框 `#wbScanFps` 与高级抽帧设置面板统一精简为 **默认档（5fps 快速）** 与 **高精度档（5fps 分段 + 边界精修）** 2 档，旧配置自动兼容映射。
+
+---
+
+## 三、上传 Shorts 视频（28.13s, 30fps AV1）端到端实测数据
+
+### 本地 GPU 版
+| 扫描区预设 | 默认档 (5fps) | 高精度档 (5fps分段+逐帧精修) | 重叠数 |
+| :--- | :--- | :--- | :--- |
+| `shorts_center` | 22 条（1.71s） | 23 条（2.76s，边界 ±0.03s） | 0 |
+| `full_frame` | 30 条（2.39s） | 29 条（5.32s，边界 ±0.03s） | 0 |
+| `wide_bottom` | 27 条（1.72s） | 24 条（2.63s，边界 ±0.03s） | 0 |
+
+### 纯网页版
+| 扫描区预设 | 默认档 (5fps 快速) | 高精度档 (5fps分段+4步精修) | 重叠数 |
+| :--- | :--- | :--- | :--- |
+| `shorts_center` | 25 条（140 seeks · 2.97s） | 25 条（296 seeks · 4.39s，边界 ±0.02s） | 0 |
+| `full_frame` | 32 条（140 seeks · 3.60s） | 32 条（352 seeks · 8.49s，边界 ±0.02s） | 0 |
+| `wide_bottom` | 23 条（140 seeks · 1.34s） | 23 条（284 seeks · 2.57s，边界 ±0.02s） | 0 |
+
+---
+
+## 四、应用补丁命令
+
+在对应仓库根目录执行（已通过 `git apply --check` 基线验证）：
+
+```bash
+# 本地 GPU 版
+git apply --check local_gpu_v0.1.8_full.patch.txt && git apply local_gpu_v0.1.8_full.patch.txt
+
+# 纯网页版
+git apply --check pure_web_v0.1.8_full.patch.txt && git apply pure_web_v0.1.8_full.patch.txt
+```
+
+
 ### 网页版隐藏复核控件（2026-12-18，缓存 20261218d）
 - 纯网页版隐藏视觉复核/仅看警告控件；编辑日语自动清除该行警告。来源：Gemini diff。
 

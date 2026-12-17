@@ -1742,7 +1742,7 @@
     await runAsyncJob("① 提取字幕", async ({ ctrl, log, progress }) => {
       const cfg = state.config || {};
       const scanCfg = Object.assign({}, cfg.scan || {});
-      if ($("#wbScanFps")) scanCfg.scan_fps = Math.max(1, Math.min(10, Number($("#wbScanFps").value || 2)));
+      if ($("#wbScanFps")) scanCfg.scan_fps = normalizeScanFpsTier($("#wbScanFps").value || 2);
       if ($("#hcDiffThreshold")) scanCfg.diff_threshold = Number($("#hcDiffThreshold").value || 0.035);
       const scanMode = $("#scanModeSelect") ? $("#scanModeSelect").value : "auto";
       scanCfg.scan_mode = scanMode;
@@ -1770,7 +1770,7 @@
       }
 
       // Browser frame extraction + contact sheets
-      log(`开始浏览器抽帧（${scanCfg.scan_fps} fps）并合并画面不变时间段...`);
+      log(`开始浏览器抽帧（${Number(scanCfg.scan_fps || 5) > 5 ? "高精度档 · 5fps分段+边界精修" : "默认档 · 5fps快速"}）...`);
       const scanRes = await Scanner.scanVideo({
         src: state.currentVideoUrl,
         scan_cfg: scanCfg,
@@ -2544,12 +2544,16 @@
     return Scanner.clampRoiBox ? Scanner.clampRoiBox(r) : [80, 1840, 750, 1055];
   }
 
+  function normalizeScanFpsTier(val) {
+    return Number(val || 5) > 5 ? 10 : 5;
+  }
+
   function updateWbScanUi() {
     const scan = (state.config && state.config.scan) || {};
-    const fps = Math.max(1, Math.min(10, Number(scan.scan_fps || 2)));
+    const fps = normalizeScanFpsTier(scan.scan_fps || 2);
     if ($("#wbScanFps")) $("#wbScanFps").value = String(fps);
     if ($("#hcScanFps")) $("#hcScanFps").value = fps;
-    if ($("#hcScanFpsRange")) $("#hcScanFpsRange").value = fps;
+    $$(".hc-fps-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.fps) === fps));
     const presetKey = scan.roi_preset || "wide_bottom";
     if ($("#wbRoiPreset")) $("#wbRoiPreset").value = (presetKey === "wide_bottom" || presetKey === "full_frame") ? presetKey : "custom";
     if ($("#hcMinSubDur")) $("#hcMinSubDur").value = scan.min_sub_duration === undefined ? 0.25 : scan.min_sub_duration;
@@ -2714,7 +2718,7 @@
     const finalPreset = (curSel === "custom" && activeCustom) ? activeCustom.id : curSel;
     const rois = state.hcRois.map((r) => clampRoiBoxLocal(r));
     state.config.scan = {
-      scan_fps: Math.max(1, Math.min(10, Number(($("#hcScanFps") && $("#hcScanFps").value) || 2))),
+      scan_fps: normalizeScanFpsTier(($("#hcScanFps") && $("#hcScanFps").value) || 2),
       roi_preset: finalPreset,
       roi: [...rois[0]],
       rois,
@@ -3126,18 +3130,16 @@
     };
     if ($("#wbScanFps")) $("#wbScanFps").onchange = () => {
       state.config.scan = state.config.scan || {};
-      state.config.scan.scan_fps = Math.max(1, Math.min(10, Number($("#wbScanFps").value || 2)));
+      state.config.scan.scan_fps = normalizeScanFpsTier($("#wbScanFps").value || 2);
       updateWbScanUi();
-      scheduleAutoSaveConfig("💾 已切换并保存抽帧帧率");
+      scheduleAutoSaveConfig("💾 已切换并保存扫描精度");
     };
     const syncFpsVal = (val) => {
-      const n = Math.max(1, Math.min(10, Number(val || 2)));
+      const n = normalizeScanFpsTier(val);
       if ($("#hcScanFps")) $("#hcScanFps").value = n;
-      if ($("#hcScanFpsRange")) $("#hcScanFpsRange").value = n;
       if ($("#wbScanFps")) $("#wbScanFps").value = String(n);
+      $$(".hc-fps-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.fps) === n));
     };
-    if ($("#hcScanFpsRange")) $("#hcScanFpsRange").oninput = () => syncFpsVal($("#hcScanFpsRange").value);
-    if ($("#hcScanFps")) $("#hcScanFps").oninput = () => syncFpsVal($("#hcScanFps").value);
     $$(".hc-fps-btn").forEach((b) => { b.onclick = () => { syncFpsVal(b.dataset.fps); syncScanConfigFromDom(true); }; });
     if ($("#hcRoiPreset")) $("#hcRoiPreset").onchange = () => {
       const p = $("#hcRoiPreset").value;

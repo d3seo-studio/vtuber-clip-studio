@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261218d" />
+  <link rel="stylesheet" href="./style.css?v=20261218e" />
 </head>
 <body>
   <div class="app-shell">
@@ -57,7 +57,7 @@
 
       <div class="sb-footer">
         <a id="btnSidebarLocalPromo" class="pw-local-promo-card gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer">
-          <div class="pw-local-promo-title">💻 本地 GPU 完整版 v0.1.7 ↗</div>
+          <div class="pw-local-promo-title">💻 本地 GPU 完整版 v0.1.8 ↗</div>
           <div class="pw-local-promo-sub">不限 11 分钟 · 显卡省 80% Token · 一键压成片</div>
         </a>
         <div class="theme-dots" title="切换界面主题色与明暗底色">
@@ -143,13 +143,9 @@
                 <option value="custom">自定义框选</option>
               </select>
             </div>
-            <select id="wbScanFps" class="select" title="抽帧帧率 1~10 fps">
-              <option value="1">抽帧：1 fps</option>
-              <option value="2" selected>抽帧：2 fps（默认）</option>
-              <option value="3">抽帧：3 fps</option>
-              <option value="5">抽帧：5 fps</option>
-              <option value="8">抽帧：8 fps</option>
-              <option value="10">抽帧：10 fps</option>
+            <select id="wbScanFps" class="select" title="字幕扫描精度">
+              <option value="5" selected>扫描精度：默认档（5fps 快速）</option>
+              <option value="10">扫描精度：高精度档（边界精修）</option>
             </select>
             <button id="btnWbOpenScanSettings" class="btn-mini" title="展开/收起抽帧与文字扫描区高级设置">⚙️ 抽帧与文字扫描区设置</button>
           </div>
@@ -166,23 +162,18 @@
         <!-- Advanced scan / ROI settings (collapsible) -->
         <div id="wbScanSettingsPanel" class="surface-card pw-hidden" style="margin-bottom:12px">
           <div class="card-head">
-            <h3>⚙️ 抽帧与文字扫描区设置（1~10 帧/秒 · 最多 6 个框选区）</h3>
+            <h3>⚙️ 扫描精度与文字扫描区设置（最多 6 个框选区）</h3>
             <span id="hcRoiZoneSummary" class="muted small">共 1 个扫描区 · 可拖拽移动或拉边角缩放</span>
           </div>
           <div class="rules-grid">
             <div>
-              <label class="field-label">抽帧帧率（1 ~ 10 fps，越大越密）</label>
-              <div class="fps-row">
-                <input id="hcScanFpsRange" type="range" min="1" max="10" value="2" style="flex:1;accent-color:var(--gold)" />
-                <input id="hcScanFps" type="number" min="1" max="10" class="input" style="width:76px;text-align:center" value="2" />
-                <span class="muted small">帧/秒 (fps)</span>
-              </div>
+              <label class="field-label">字幕扫描精度</label>
+              <input id="hcScanFps" type="hidden" value="5" />
               <div class="fps-presets">
-                <button type="button" class="btn-mini hc-fps-btn" data-fps="1">1 fps 极省</button>
-                <button type="button" class="btn-mini hc-fps-btn" data-fps="2">2 fps 默认</button>
-                <button type="button" class="btn-mini hc-fps-btn" data-fps="5">5 fps 精准</button>
-                <button type="button" class="btn-mini hc-fps-btn" data-fps="10">10 fps 逐帧级</button>
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="5">⚡ 默认档（5fps 快速扫描）</button>
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="10">🎯 高精度档（5fps 稳定分段 + 逐帧级精修）</button>
               </div>
+              <div class="muted small" style="margin-top:6px">高精度档先按 5fps 稳定切段，再仅对字幕出现/消失/切换边界做 4 步二分精修（±0.02s），比旧版 10fps 更准且更省 seek。</div>
               <div class="form-grid-2" style="margin-top:10px">
                 <div>
                   <label class="field-label">过滤瞬时闪烁最短时长（秒）</label>
@@ -964,12 +955,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261218d"></script>
-  <script src="./js/storage.js?v=20261218d"></script>
-  <script src="./js/proxy.js?v=20261218d"></script>
-  <script src="./js/ass-builder.js?v=20261218d"></script>
-  <script src="./js/scanner-canvas.js?v=20261218d"></script>
-  <script src="./js/ai-pipeline.js?v=20261218d"></script>
-  <script src="./js/app.js?v=20261218d"></script>
+  <script src="./js/catalog.js?v=20261218e"></script>
+  <script src="./js/storage.js?v=20261218e"></script>
+  <script src="./js/proxy.js?v=20261218e"></script>
+  <script src="./js/ass-builder.js?v=20261218e"></script>
+  <script src="./js/scanner-canvas.js?v=20261218e"></script>
+  <script src="./js/ai-pipeline.js?v=20261218e"></script>
+  <script src="./js/app.js?v=20261218e"></script>
 </body>
 </html>

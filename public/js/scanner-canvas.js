@@ -753,13 +753,18 @@
     const onLog = typeof o.on_log === "function" ? o.on_log : () => {};
     const ctrl = o.control || createControl();
 
-    const scanFps = Math.max(1, Math.min(10, Number(scanCfg.scan_fps || 2)));
+    const scanFps = Math.max(1, Math.min(10, Number(scanCfg.scan_fps || 5)));
+    const highPrecision = scanFps > 5;
+    // Both Default (5fps) and High Precision (10) lock coarse segmentation to 5fps so
+    // subtitle counts stay 1:1 identical; High Precision adds 4-step binary boundary
+    // refinement (~±0.02s) only at subtitle transitions.
+    const coarseFps = highPrecision ? 5 : Math.max(2, scanFps);
     const minSubDur = Math.max(0.08, Number(scanCfg.min_sub_duration || 0.25));
     const diffThr = scanCfg.diff_threshold === undefined ? 0.035 : Math.max(0.005, Math.min(0.25, Number(scanCfg.diff_threshold)));
     const scanMode = String(scanCfg.scan_mode || "auto");
     const skipBlank = scanCfg.skip_blank !== false && scanCfg.ocr_mode !== "scan_only";
     const maxSegDur = Math.max(3.0, Number(scanCfg.max_seg_duration || 8.0));
-    const dt = 1 / scanFps;
+    const dt = 1 / coarseFps;
     // Mask XOR threshold tracks diffThr so sensitivity preset / threshold slider work seamlessly
     const maskXorThr = Math.max(0.16, Math.min(0.48, diffThr * 7.5));
 
@@ -769,7 +774,7 @@
     const h = video.videoHeight || 1080;
     const duration = Number(video.duration || 0);
     const roiBoxes = resolveRois(scanCfg, w, h);
-    const expectedSamples = Math.max(1, Math.round(duration * scanFps));
+    const expectedSamples = Math.max(1, Math.round(duration * coarseFps));
 
     const work = o.makeCanvas ? o.makeCanvas() : document.createElement("canvas");
     const ctx = work.getContext("2d", { willReadFrequently: true });
@@ -797,6 +802,12 @@
     // Align segmentation thresholds directly with local GPU edition (engine/scanner.py):
     // default diff_threshold=0.035 -> iouThr=0.70; lower diff_threshold -> higher IoU sensitivity
     const iouThr = Math.max(0.55, Math.min(0.84, 0.70 + (0.035 - diffThr) * 3.0));
+    // Frame-rate invariant segmentation aligned with local GPU edition:
+    // compare against a locked segment anchor (updated only during the initial 0.10s fade-in)
+    // and enforce a constant physical minSubDur floor so 2x/5x/10x stay consistent.
+    const effIouThr = Math.max(0.28, Math.min(0.58, iouThr - 0.32));
+    const anchorLockSec = 0.10;
+    const flickerTol = coarseFps >= 4 ? 0.15 : 0;
     const gapTol = Math.max(0.45, dt * 2.2);
 
     const maskBboxTo1080 = (maskObj, box, diffW, diffH) => {
@@ -820,6 +831,7 @@
       curList[zi] = {
         start: t,
         end: Math.min(duration, t + dt),
+        lastHitT: t,
         frames: 1,
         mask: maskObj.mask,
         bestPx: maskObj.px,
@@ -836,7 +848,7 @@
       if (!cur) return;
       curList[zi] = null;
       const segDur = cur.end - cur.start;
-      const keepFloor = Math.max(0.12, Math.min(minSubDur, dt * 0.9));
+      const keepFloor = minSubDur;
       if (segDur >= keepFloor) {
         const id = events.length + 1;
         const color = cur.colors.length
@@ -871,7 +883,8 @@
 
     let sampled = 0;
     let lastProgTs = 0;
-    onLog(`开始 ${scanFps.toFixed(1)} 帧/秒 扫描：${w}x${h} · 时长 ${duration.toFixed(1)} 秒 · ${roiBoxes.length} 个文字扫描区`);
+    const tierDesc = highPrecision ? "高精度档（5.0fps 稳定分段 + 逐帧级边界精修）" : `默认档（${coarseFps.toFixed(1)}fps 快速扫描）`;
+    onLog(`开始${tierDesc}：${w}x${h} · 时长 ${duration.toFixed(1)} 秒 · ${roiBoxes.length} 个文字扫描区`);
 
     for (let t = 0; t < duration; t += dt) {
       if (ctrl.isCancelled()) break;
@@ -897,7 +910,9 @@
         // Local GPU uses px < 420 on 1760x305 (~0.078% of ROI area); scale proportionally
         const minPx = Math.max(12, Math.round(diffW * diffH * 0.00078));
         if (skipBlank && maskObj.px < minPx) {
-          if (curList[zi]) await finalizeCur(zi);
+          if (curList[zi] && (t - (curList[zi].lastHitT ?? curList[zi].end)) > flickerTol) {
+            await finalizeCur(zi);
+          }
           continue;
         }
 
@@ -908,9 +923,10 @@
         }
 
         const iou = computeMaskIoU(cur.mask, maskObj.mask);
-        if (iou >= iouThr && (t - cur.end) <= gapTol) {
+        if (iou >= effIouThr && (t - cur.end) <= gapTol && (cur.end - cur.start) < maxSegDur) {
           // Same subtitle still on screen: extend segment & keep sharpest/fullest crop
           cur.end = Math.min(duration, t + dt);
+          cur.lastHitT = t;
           cur.frames += 1;
           const twoLineThr = Math.max(6, Math.round(maskObj.total * 0.00048));
           if (maskObj.topPx > twoLineThr && maskObj.botPx > twoLineThr) cur.twoLineVotes += 1;
@@ -926,7 +942,9 @@
             if (!prevBbOk && !curBbOk && validBbox(curBb)) cur.bbox = curBb;
             cur.bestPx = maskObj.px;
             cur.bestCrop = makeCrop(box);
-            cur.mask = maskObj.mask;
+            if ((t - cur.start) <= anchorLockSec) {
+              cur.mask = maskObj.mask;
+            }
           }
         } else {
           // Subtitle changed: immediately cut previous segment and start a new one
@@ -964,11 +982,14 @@
     // Boundary refinement: binary-search each boundary while video is alive,
     // strict per-probe & total timeouts, failure keeps coarse time.
     try {
-      if (events.length && dt > 0.12) {
-        const refineThr = Math.max(0.35, iouThr - 0.25);
-        const bsSteps = Math.max(2, Math.min(4, Math.ceil(Math.log2(dt / 0.08))));
+      if (events.length && highPrecision) {
+        const refineThr = Math.max(0.25, effIouThr - 0.08);
+        const bsSteps = 4;
+        const minSpan = 0.04;
         const probeTimeoutMs = 1500;
-        const refineBudgetMs = Math.max(8000, Math.min(20000, events.length * 450));
+        const refineBudgetMs = highPrecision
+          ? Math.max(10000, Math.min(25000, events.length * 550))
+          : Math.max(8000, Math.min(20000, events.length * 450));
         const refineStartTs = Date.now();
         let consecutiveFails = 0;
         let abortedRefine = false;
@@ -1015,7 +1036,7 @@
           if (origStart > 0) {
             let lo = Math.max(0, prevZoneEnd, origStart - dt);
             let hi = origStart;
-            if (hi - lo > 0.08) {
+            if (hi - lo > minSpan) {
               let ok = true;
               for (let s = 0; s < bsSteps; s++) {
                 if (ctrl.isCancelled() || consecutiveFails >= 3 || (Date.now() - refineStartTs > refineBudgetMs)) { ok = false; break; }
@@ -1033,7 +1054,7 @@
           if (origEnd < duration && !ctrl.isCancelled() && consecutiveFails < 3 && (Date.now() - refineStartTs <= refineBudgetMs)) {
             let lo = Math.max(ev.start + 0.05, origEnd - dt);
             let hi = origEnd;
-            if (hi - lo > 0.08) {
+            if (hi - lo > minSpan) {
               let ok = true;
               for (let s = 0; s < bsSteps; s++) {
                 if (ctrl.isCancelled() || consecutiveFails >= 3 || (Date.now() - refineStartTs > refineBudgetMs)) { ok = false; break; }

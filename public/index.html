@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217o" />
+  <link rel="stylesheet" href="./style.css?v=20261217p" />
 </head>
 <body>
   <div class="app-shell">
@@ -799,30 +799,23 @@
       </div>
       <div class="modal-body">
         <div class="notice-block">
-          <div class="notice-title">怎么用？三步</div>
-          <p>① 点「⬇️ 导出 .ass」把字幕下下来；② 把<strong>原视频</strong>和 <strong>.ass 字幕</strong>放进同一个文件夹，改成简单英文名（比如 <code>input.mp4</code> 和 <code>subs.ass</code>，避免中文/空格让命令出错）；③ 在那个文件夹打开终端（地址栏输入 <code>cmd</code> 回车），粘贴下面命令回车，等它跑完就得到带字幕的 <code>output_zh.mp4</code>。</p>
+          <div class="notice-title">怎么用？拖进去一拼就好</div>
+          <p>① 下载下面的<strong>本地压制小助手</strong>，双击运行，会自动打开一个本地页面；② 在工作台点「⬇️ 导出 .ass」；③ 把<strong>原视频</strong>和 <strong>.ass 字幕</strong>拖进小助手页面，点「开始压制」，等进度条走完点「下载成品」就行。不用敲任何命令。</p>
+          <div class="helper-step-actions" style="margin:10px 0 4px">
+            <a class="btn primary" href="/compress-helper.py" download style="text-decoration:none">⬇️ 下载本地压制小助手</a>
+          </div>
         </div>
         <div class="notice-block">
-          <div class="notice-title">先装 FFmpeg（免费，一次就行）</div>
-          <p>Windows 去 <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer">gyan.dev/ffmpeg/builds</a> 下 <code>ffmpeg-release-essentials.zip</code>，解压后把 <code>bin</code> 文件夹加到系统 PATH；或直接把 <code>ffmpeg.exe</code> 拷到视频所在文件夹也能用。</p>
-        </div>
-        <div class="notice-block">
-          <div class="notice-title">压制命令（CPU，通用）</div>
-          <p><code id="cmdCompressCpu">ffmpeg -i input.mp4 -vf "subtitles=subs.ass" -c:v libx264 -crf 18 -preset medium -c:a copy output_zh.mp4</code></p>
-          <button class="btn-mini btn-copy-cmd" data-target="cmdCompressCpu" type="button">📋 复制命令</button>
-        </div>
-        <div class="notice-block">
-          <div class="notice-title">有 NVIDIA 显卡？用这个，快很多</div>
-          <p><code id="cmdCompressNvenc">ffmpeg -i input.mp4 -vf "subtitles=subs.ass" -c:v h264_nvenc -cq 19 -preset p5 -c:a copy output_zh.mp4</code></p>
-          <button class="btn-mini btn-copy-cmd" data-target="cmdCompressNvenc" type="button">📋 复制命令</button>
+          <div class="notice-title">第一次用需要 FFmpeg（免费，一次就行）</div>
+          <p>小助手靠 FFmpeg 压制。没装的话去 <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer">gyan.dev/ffmpeg/builds</a> 下载 essentials 版，解压后把 <code>bin</code> 文件夹加入系统 PATH，或把 <code>ffmpeg.exe</code> 放到小助手同一文件夹。装没装小助手页面会直接告诉你。</p>
         </div>
         <div class="notice-block">
           <div class="notice-title">小提示</div>
-          <p>字幕字体不对/变方框：先把字幕里用的字体装到系统里再压。嫌敲命令麻烦，本地 GPU 完整版有一键压制，不用装 FFmpeg。</p>
+          <p>有 NVIDIA 显卡会自动用显卡压，快很多；没有就用 CPU。有字幕字体不对/变方框，先把字幕里用的字体装到系统里再压。嫌麻烦也可以用本地 GPU 完整版，里面有一键压制。</p>
         </div>
       </div>
       <div class="modal-foot">
-        <span class="muted small">压好的 output_zh.mp4 就可以自己上传了</span>
+        <span class="muted small">压好的成品视频就可以自己上传了</span>
         <div class="btn-group">
           <button id="btnCloseCompress" type="button" class="btn primary">知道了</button>
         </div>
@@ -935,12 +928,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217o"></script>
-  <script src="./js/storage.js?v=20261217o"></script>
-  <script src="./js/proxy.js?v=20261217o"></script>
-  <script src="./js/ass-builder.js?v=20261217o"></script>
-  <script src="./js/scanner-canvas.js?v=20261217o"></script>
-  <script src="./js/ai-pipeline.js?v=20261217o"></script>
-  <script src="./js/app.js?v=20261217o"></script>
+  <script src="./js/catalog.js?v=20261217p"></script>
+  <script src="./js/storage.js?v=20261217p"></script>
+  <script src="./js/proxy.js?v=20261217p"></script>
+  <script src="./js/ass-builder.js?v=20261217p"></script>
+  <script src="./js/scanner-canvas.js?v=20261217p"></script>
+  <script src="./js/ai-pipeline.js?v=20261217p"></script>
+  <script src="./js/app.js?v=20261217p"></script>
 </body>
 </html>

@@ -1049,7 +1049,7 @@ def check_compliance():
     # page sections removed
     check('id="page-hardcore"' not in html and 'id="previewGridModal"' not in html, "已移除硬核 GPU 设置页与压制前验弹窗")
     check("PaddleOCR" not in all_code and "onnxruntime" not in all_code.lower() and "rapidocr" not in all_code.lower(), "无本地 OCR 引擎引用")
-    check("btnGoCompress" in html and "ffmpeg -i input.mp4" in html, "含去压制入口与 FFmpeg 压制命令引导")
+    check("btnGoCompress" in html and "/compress-helper.py" in html, "含去压制入口与本地压制小助手下载")
     check("yt_dlp" not in all_code and "ytdlp" not in all_code.lower(), "无 yt-dlp 调用")
     # Bilibili: must NOT have auto-upload/publish endpoints (only nav/search/view)
     bili_endpoints = set(re.findall(r'/api/bili/[a-z_]+', all_code))

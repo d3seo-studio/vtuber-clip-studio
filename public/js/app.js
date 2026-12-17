@@ -1277,11 +1277,10 @@
   }
 
   function updateVisionRecheckBtns() {
-    const sel = state.selectedSubIds.size;
-    const warns = (state.currentSubs || []).filter((s) => s.warning).length;
-    const label = sel > 0 ? `👁️ 视觉复核勾选 (${sel}行)` : (warns > 0 ? `👁️ 视觉复核标黄 (${warns}行)` : "👁️ 视觉复核标黄/勾选行");
-    if ($("#btnVisionRecheck")) $("#btnVisionRecheck").textContent = label;
-    if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").textContent = label;
+    if ($("#btnVisionRecheck")) $("#btnVisionRecheck").style.display = "none";
+    if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").style.display = "none";
+    const fltWrap = $("#fltWarnOnly") && $("#fltWarnOnly").closest("label");
+    if (fltWrap) fltWrap.style.display = "none";
   }
 
   function updateSelBadge() {
@@ -1413,7 +1412,23 @@
     $$(".sub-t-start").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.start = Math.max(0, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-t-end").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.end = Math.max(it.start + 0.1, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; if (Array.isArray(it.spans) && it.spans.map((sp) => sp.text).join("").replace(/\s+/g, "") !== inp.value.replace(/\s+/g, "")) delete it.spans; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
-    $$(".ja-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.ja = inp.value; it.ja_edited = true; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".ja-input").forEach((inp) => {
+      inp.oninput = () => {
+        const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id));
+        if (!it) return;
+        it.ja = inp.value; it.ja_edited = true;
+        if (it.warning) {
+          it.warning = "";
+          const tr = inp.closest("tr");
+          if (tr) { tr.classList.remove("warn-row"); const wb = tr.querySelector(".warn-badge"); if (wb) wb.remove(); }
+          const total = state.currentSubs.length;
+          const warns = state.currentSubs.filter((x) => x.warning).length;
+          if ($("#subStats")) $("#subStats").textContent = `共 ${total} 条 · ⚠️ 疑似异常 ${warns} 条`;
+          updateVisionRecheckBtns();
+        }
+        updateLiveOverlay(); scheduleAutoSaveSubs();
+      };
+    });
     $$(".sub-style").forEach((sel) => { sel.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(sel.dataset.id)); if (it) { it.style = sel.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".btn-del-row").forEach((btn) => { btn.onclick = () => deleteSubsByIds([Number(btn.dataset.id)]); });
     updateSelBadge();

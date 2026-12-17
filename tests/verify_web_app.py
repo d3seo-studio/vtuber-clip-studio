@@ -231,6 +231,8 @@ MOCK_AI_HITS: list[dict] = []
 class MockState:
     seen_bili_cookie: str = ""
     last_yt_html: str = ""
+    last_shorts_html: str = ""
+    shorts_html_by_id: dict = {}
 
 
 class MockHandler(http.server.BaseHTTPRequestHandler):
@@ -272,6 +274,13 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
         if path == "/results":
             html = Path(MockState.last_yt_html).read_text(encoding="utf-8")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+        if path.startswith("/shorts/"):
+            sid = path.split("/shorts/", 1)[1].strip("/")
+            if sid in MockState.shorts_html_by_id:
+                return self._send(200, MockState.shorts_html_by_id[sid].encode("utf-8"), "text/html; charset=utf-8")
+            if MockState.last_shorts_html:
+                return self._send(200, MockState.last_shorts_html.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(404, b"not found", "text/plain")
         if path == "/watch":
             html = (
                 '<meta property="og:title" content="短切片测试">'
@@ -419,6 +428,68 @@ def run_http_tests():
     mock_html_path.write_text(yt_html, encoding="utf-8")
     MockState.last_yt_html = str(mock_html_path)
 
+    # ---- Mock Shorts shelf (shortsLockupViewModel + reelItemRenderer) ----
+    # Contains: real titles, Japanese/Chinese view counts (3,524回視聴 -> 3524;
+    # 1.2万回視聴 -> 12000; 1万回視聴 -> 10000), accessibilityText fallback, and no fake 30s.
+    shorts_initial = {
+        "contents": {
+            "twoColumnSearchResultsRenderer": {
+                "primaryContents": {
+                    "sectionListRenderer": {
+                        "contents": [
+                            {"itemSectionRenderer": {"contents": [
+                                {"gridShelfViewModel": {"contents": [
+                                    {"shortsLockupViewModel": {
+                                        "entityId": "shorts-shelf-item-ShrPriTxt01",
+                                        "accessibilityText": "【VCR STORY】夜乃くろむ切り抜き, 1.2万回視聴, 42 分前 - ショート動画を再生",
+                                        "overlayMetadata": {
+                                            "primaryText": {"content": "【VCR STORY】夜乃くろむ切り抜き 字幕テスト"},
+                                            "secondRow": {"metadataParts": [{"text": {"content": "1.2万回視聴 · 42 分前"}}]}
+                                        },
+                                        "onTap": {"innertubeCommand": {"reelWatchEndpoint": {"videoId": "ShrPriTxt01"}, "commandMetadata": {"webCommandMetadata": {"url": "/shorts/ShrPriTxt01"}}}}
+                                    }},
+                                    {"shortsLockupViewModel": {
+                                        "entityId": "shorts-shelf-item-ShrAccTxt02",
+                                        "accessibilityText": "アクセス文から抽出するタイトル, 3,524回視聴, 3 時間前 - ショート動画を再生"
+                                    }},
+                                    {"shortsLockupViewModel": {
+                                        "entityId": "shorts-shelf-item-ShrOneMan03",
+                                        "accessibilityText": "一万回視聴のタイトル, 1万回視聴, 1 日前 - ショート動画を再生",
+                                        "overlayMetadata": {
+                                            "primaryText": {"content": "一万回視聴のタイトル"},
+                                            "secondRow": {"metadataParts": [{"text": {"content": "1万回視聴 · 1 日前"}}]}
+                                        },
+                                        "onTap": {"innertubeCommand": {"commandMetadata": {"webCommandMetadata": {"url": "/shorts/ShrOneMan03"}}}}
+                                    }}
+                                ]}},
+                                {"reelItemRenderer": {
+                                    "videoId": "ReelItem004",
+                                    "headline": {"simpleText": "リール形式のタイトル"},
+                                    "viewCountText": {"simpleText": "2.5万回視聴"},
+                                    "lengthText": {"simpleText": "0:45"}
+                                }},
+                                {"videoRenderer": {"videoId": "dQw4w9WgXcQ", "title": {"runs": [{"text": "通常動画"}]}, "ownerText": {"runs": [{"text": "通常チャンネル"}]}, "viewCountText": {"simpleText": "12,345 views"}, "publishedTimeText": {"simpleText": "3 days ago"}, "lengthText": {"simpleText": "10:00"}}}
+                            ]}}
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    # Raw HTML also has a bare /shorts/<id> regex-only fallback entry
+    shorts_html = (
+        '<html><head><meta property="og:title" content="正則是兜底でも補完されるタイトル"></head>'
+        '<script>var ytInitialData = ' + json.dumps(shorts_initial, ensure_ascii=False) + ';</script>'
+        '<a href="/shorts/BareRegex05">shorts</a></html>'
+    )
+    shorts_meta_html = (
+        '<html><head><meta property="og:title" content="正則是兜底でも補完されるタイトル"></head>'
+        '<script>var ytInitialPlayerResponse = {"videoDetails":{"title":"正則是兜底でも補完されるタイトル","author":"ch","lengthSeconds":"25","viewCount":"5432"}};</script></html>'
+    )
+    shorts_html_path = TESTS / "_mock_yt_shorts.html"
+    shorts_html_path.write_text(shorts_html, encoding="utf-8")
+    MockState.shorts_html_by_id = {"BareRegex05": shorts_meta_html}
+
     port2 = free_port()
     env2 = os.environ.copy()
     env2.update({
@@ -485,6 +556,35 @@ def run_http_tests():
             dr2 = json.loads(body.decode())
             check(dr2.get("max_duration_sec") == 660 and all(int(c.get("duration_sec") or 0) <= 660 for c in dr2.get("candidates") or []), "max_duration_sec 传入 9999 被服务端强制钳制到 660", f"max={dr2.get('max_duration_sec')}")
 
+            # ---- Shorts parsing: shortsLockupViewModel / reelItemRenderer / regex fallback ----
+            MockState.last_yt_html = str(shorts_html_path)
+            st, _, body = http_req(base2 + "/api/yt/radar?q=" + urllib.parse.quote("しょーつ") + "&max_duration_sec=660")
+            drs = json.loads(body.decode())
+            cands_s = {c["id"]: c for c in (drs.get("candidates") or [])}
+            by_id = cands_s
+            c_pri = by_id.get("ShrPriTxt01", {})
+            c_acc = by_id.get("ShrAccTxt02", {})
+            c_one = by_id.get("ShrOneMan03", {})
+            c_reel = by_id.get("ReelItem004", {})
+            c_bare = by_id.get("BareRegex05", {})
+            check(st == 200 and drs.get("ok") is True, "Shorts 搜索页 /api/yt/radar 返回 200")
+            check(c_pri.get("title") == "【VCR STORY】夜乃くろむ切り抜き 字幕テスト" and c_pri.get("views") == 12000 and c_pri.get("is_short") is True,
+                  "shortsLockupViewModel 提取真实标题 + 1.2万回視聴→12000 + is_short", f"title={c_pri.get('title')!r} views={c_pri.get('views')}")
+            check(c_acc.get("title") == "アクセス文から抽出するタイトル" and c_acc.get("views") == 3524 and c_acc.get("is_short") is True,
+                  "accessibilityText 兜底剥离标题 + 3,524回視聴→3524", f"title={c_acc.get('title')!r} views={c_acc.get('views')}")
+            check(c_one.get("title") == "一万回視聴のタイトル" and c_one.get("views") == 10000,
+                  "1万回視聴→10000 且 entityId 兜底取 11 位 ID", f"title={c_one.get('title')!r} views={c_one.get('views')}")
+            check(c_reel.get("title") == "リール形式のタイトル" and c_reel.get("views") == 25000 and c_reel.get("duration_sec") == 45 and c_reel.get("is_short") is True,
+                  "reelItemRenderer 解析标题/播放量/真实时长 45s", f"reel={c_reel}")
+            check(c_pri.get("duration_sec") == 0 and c_pri.get("duration_str") == "0:00",
+                  "shortsLockupViewModel 无精确秒数时 duration_sec=0（不再硬塞假 30s）", f"dur={c_pri.get('duration_sec')} str={c_pri.get('duration_str')}")
+            check(c_pri.get("within_11min") is True and c_pri.get("duration_sec") == 0,
+                  "Shorts duration=0 仍保留 within_11min=true")
+            check(c_bare.get("title") == "正則是兜底でも補完されるタイトル" and c_bare.get("views") == 5432 and c_bare.get("duration_sec") == 25,
+                  "正则兜底 /shorts/<id> 并发 fetch 补全真实标题/播放量/秒数", f"bare={c_bare}")
+            # restore main mock HTML for subsequent tests
+            MockState.last_yt_html = str(mock_html_path)
+
             # /api/yt/resolve
             st, _, body = http_req(base2 + "/api/yt/resolve?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ")
             dy = json.loads(body.decode())
@@ -531,6 +631,9 @@ def run_http_tests():
         except Exception: pass
         try: mock_html_path.unlink()
         except Exception: pass
+        try: shorts_html_path.unlink()
+        except Exception: pass
+        MockState.shorts_html_by_id = {}
 
 
 # ============================================================================
@@ -702,6 +805,135 @@ rec(cfg.radar.max_duration_sec === 660, "配置层 normalizeConfig 硬锁 max_du
 const cfg2 = globalThis.VCSStorage.normalizeConfig({ radar: { max_duration_sec: 300 } });
 rec(cfg2.radar.max_duration_sec === 300, "配置层允许设置小于 660 的上限");
 
+// (i2) Global AI config takes effect (Bug 3): sub-slot defaults are empty so resolveSlot follows global model
+const catCfg = globalThis.VCSCatalog;
+rec(catCfg.DEFAULT_LLM.vision_ocr.model === "" && catCfg.DEFAULT_LLM.audio_asr.model === "" && catCfg.DEFAULT_LLM.radar_dedup.model === "" && catCfg.DEFAULT_LLM.translate.model === "" && catCfg.DEFAULT_LLM.long_audit.model === "" && catCfg.DEFAULT_LLM.custom_ai.model === "",
+    "DEFAULT_LLM 全部 6 个子槽位 model 默认值为空字符串（不再硬编码 deepseek-v4.1-flash / whisper-1）", JSON.stringify({ v: catCfg.DEFAULT_LLM.vision_ocr.model, a: catCfg.DEFAULT_LLM.audio_asr.model }));
+rec(catCfg.DEFAULT_CONFIG.llm.vision_ocr.model === "" && catCfg.DEFAULT_CONFIG.llm.audio_asr.model === "", "DEFAULT_CONFIG.llm 子槽位 model 也全部清空");
+const freshCfg = globalThis.VCSStorage.normalizeConfig({});
+freshCfg.llm.default = { base_url: "https://api.example.com/v1", api_key: "sk-new", model: "gemini-2.5-flash", proxy_mode: "proxy" };
+for (const slotKey of ["vision_ocr", "audio_asr", "translate", "long_audit", "radar_dedup", "custom_ai"]) {
+  const rs = globalThis.VCSStorage.resolveSlot(freshCfg, slotKey);
+  rec(rs.model === "gemini-2.5-flash" && rs.base_url === "https://api.example.com/v1" && rs.api_key === "sk-new",
+      `resolveSlot(${slotKey}) 返回全局新模型 gemini-2.5-flash（不再被旧默认值覆盖）`, JSON.stringify(rs));
+}
+// Legacy cache migration: vision_ocr=deepseek-v4.1-flash / audio_asr=whisper-1 with empty url/key get cleared once
+const legacyCfg = globalThis.VCSStorage.normalizeConfig({
+  llm: {
+    default: { base_url: "https://api.example.com/v1", api_key: "sk-x", model: "gpt-4o", proxy_mode: "proxy" },
+    vision_ocr: { base_url: "", api_key: "", model: "deepseek-v4.1-flash" },
+    audio_asr: { base_url: "", api_key: "", model: "whisper-1" },
+    translate: { base_url: "", api_key: "", model: "" },
+    custom_ai: { base_url: "", api_key: "", model: "my-manual-model" }
+  }
+});
+rec(legacyCfg._slot_def_migrated_v2 === true, "旧缓存一次性迁移标记 _slot_def_migrated_v2 = true");
+rec(legacyCfg.llm.vision_ocr.model === "" && legacyCfg.llm.audio_asr.model === "", "旧缓存 vision_ocr=deepseek-v4.1-flash / audio_asr=whisper-1 自动清空", JSON.stringify(legacyCfg.llm));
+rec(legacyCfg.llm.custom_ai.model === "my-manual-model", "用户手动填写的分槽模型永久保留");
+rec(globalThis.VCSStorage.resolveSlot(legacyCfg, "vision_ocr").model === "gpt-4o" && globalThis.VCSStorage.resolveSlot(legacyCfg, "audio_asr").model === "gpt-4o", "迁移后 vision_ocr/audio_asr 跟随全局 gpt-4o");
+const manualSlotCfg = globalThis.VCSStorage.normalizeConfig({
+  _slot_def_migrated_v2: true,
+  llm: {
+    default: { base_url: "https://api.example.com/v1", api_key: "sk-x", model: "gpt-4o", proxy_mode: "proxy" },
+    vision_ocr: { base_url: "", api_key: "", model: "deepseek-v4.1-flash" }
+  }
+});
+rec(manualSlotCfg.llm.vision_ocr.model === "deepseek-v4.1-flash", "迁移只执行一次：已迁移后用户手填 deepseek-v4.1-flash 不再被清空");
+
+// (i3) Multi-target fair coverage (Bug 2): 12 targets × 10 clips each all preserved
+const fakeTargets = Array.from({length: 12}, (_, i) => ({ id: `t${i}`, cn: `管人${i}`, agency: "AG" }));
+const perTargetClips = fakeTargets.map((t, ti) => ({
+  target: t,
+  candidates: Array.from({length: 10}, (_, ci) => ({
+    id: `vid${String(ti).padStart(2,"0")}_${String(ci).padStart(2,"0")}`, // 11 chars
+    title: `${t.cn} 切り抜き ${ci}`,
+    duration_sec: 120 + ci, views: 1000 + ci * 100, within_11min: true, is_short: false
+  })).concat([{ id: `long${String(ti).padStart(2,"0")}_XXX`, duration_sec: 999, views: 999999, within_11min: false, title: "long" }])
+}));
+const fairList = App.buildFairRadarCandidates(perTargetClips, { perTargetMax: 6, maxTotal: 120 });
+const fairVtubers = new Set();
+for (const c of fairList) for (const v of (c.vtubers || [])) fairVtubers.add(v);
+rec(fairList.length === 72, "12 个追踪目标每人 10 条 → 按 perTargetMax=6 公平归集 72 条", `len=${fairList.length}`);
+rec(fairVtubers.size === 12, "12 个追踪目标全部保留（不再只前 3 个）", `covered=${fairVtubers.size}`);
+rec(!fairList.some(c => c.duration_sec > 660), "公平归集自动过滤 >660s 长视频");
+rec(fairList.slice(0, 12).length === 12 && new Set(fairList.slice(0, 12).map(c => (c.vtubers || [])[0])).size === 12, "前列轮询覆盖全部 12 位目标（一视同仁）");
+// Shared / collab clip: appears for two targets → both names merged in vtubers
+const sharedList = App.buildFairRadarCandidates([
+  { target: { id: "a", cn: "甲" }, candidates: [{ id: "SHAREDVID01", title: "联动", duration_sec: 60, views: 100, within_11min: true }] },
+  { target: { id: "b", cn: "乙" }, candidates: [{ id: "SHAREDVID01", title: "联动", duration_sec: 60, views: 100, within_11min: true }] }
+], { perTargetMax: 6 });
+rec(sharedList.length === 1 && sharedList[0].vtubers.includes("甲") && sharedList[0].vtubers.includes("乙"), "联动切片命中多目标时合并 vtubers 而非丢弃", JSON.stringify(sharedList[0] && sharedList[0].vtubers));
+
+// (i4) Excluded / favorite channel filter (radar scan)
+const rCfg = { excluded_channels: [{ name: "避雷频道A", handle: "@blkA" }], favorite_channels: [{ name: "喜欢频道B" }], excluded_short_max_sec: 180 };
+rec(globalThis.vcsIsExcludedByChannel({ channel: "避雷频道A", duration_sec: 90 }, rCfg) === true, "避雷频道 + 时长 90s<=180 被跳过");
+rec(globalThis.vcsIsExcludedByChannel({ channel: "@blkA 官方", duration_sec: 0, is_short: true }, rCfg) === true, "避雷频道 @handle 匹配 + 未知时长 Shorts 视为短片跳过");
+rec(globalThis.vcsIsExcludedByChannel({ channel: "避雷频道A", duration_sec: 600 }, rCfg) === false, "避雷频道 + 长视频 600s>180 不跳过（允许优质长切）");
+rec(globalThis.vcsIsExcludedByChannel({ channel: "正常频道", duration_sec: 60 }, rCfg) === false, "非避雷频道不跳过");
+rec(globalThis.vcsIsFavoriteByChannel({ channel: "喜欢频道B 切片", duration_sec: 60 }, rCfg) === true, "喜欢频道匹配识别");
+rec(globalThis.vcsIsFavoriteByChannel({ channel: "路人频道", duration_sec: 60 }, rCfg) === false, "非喜欢频道不误判");
+const favOrdered = [{ id: "n1", channel: "路人", duration_sec: 60 }, { id: "f1", channel: "喜欢频道B", duration_sec: 60 }]
+  .map(c => Object.assign({}, c, { is_favorite_channel: globalThis.vcsIsFavoriteByChannel(c, rCfg) }))
+  .sort((a, b) => Number(Boolean(b.is_favorite_channel)) - Number(Boolean(a.is_favorite_channel)));
+rec(favOrdered[0].id === "f1", "喜欢频道候选优先排序在顶部");
+
+// (i5) card duration display: short with dur=0 shows "Shorts" not fake 0:30
+const radarHtmlSrc = fs.readFileSync(path.join(jsDir, "app.js"), "utf8");
+rec(/c\.is_short\s*\?\s*"Shorts"/.test(radarHtmlSrc) && /dur > 0/.test(radarHtmlSrc), "前端卡片 is_short && dur===0 显示 Shorts 而非假 0:30");
+rec(!/duration_sec:\s*30/.test(radarHtmlSrc), "前端不再硬编码假 duration_sec: 30");
+rec(/const maxTargets/.test(radarHtmlSrc) === false && /mapPool\(targets, 3/.test(radarHtmlSrc), "前端 runRadarScan 去掉 maxTargets<=8 限制并并发池扫描全部目标");
+rec(!/targets\.slice\(0,\s*6\)/.test(radarHtmlSrc) && !/slice\(0,\s*35\)/.test(radarHtmlSrc), "B 站近期熟肉池覆盖全部 targets 且不再按 35 一刀切");
+rec(/per_target_max/.test(radarHtmlSrc) && /buildFairRadarCandidates/.test(radarHtmlSrc), "前端实现按目标公平配额归集");
+rec(/hardsub_required = cb\.checked;.*scheduleAutoSaveConfig|t-hardsub.*scheduleAutoSaveConfig/.test(radarHtmlSrc), "追踪名单复选框修改后自动保存");
+rec(/renderTargetsPage\(\);\s*\n\s*scheduleAutoSaveConfig\("💾 追踪名单已自动保存"/.test(radarHtmlSrc), "点选图鉴头像加入/移出后自动保存");
+rec(/const onModelsFieldChange = \(\) => \{/.test(radarHtmlSrc) && /modelsPage\.addEventListener/.test(radarHtmlSrc), "全局 AI 配置页输入实时监听并自动保存");
+rec(/pickFreshModelFromList/.test(radarHtmlSrc), "doFetchModels 自动切换到拉取列表中的合适首项模型");
+rec(/renderSlotBoxes[\s\S]*当前：\$\{curGlobalModel\}/.test(radarHtmlSrc), "renderSlotBoxes 动态 placeholder 显示当前全局模型");
+rec(/function renderRadar\(\)[\s\S]*const meta = \$\("#radarMeta"\)/.test(radarHtmlSrc), "renderRadar 同步更新顶部 #radarMeta 状态栏");
+rec(/bili_check_code/.test(radarHtmlSrc) && /B 站查重被风控拦截/.test(radarHtmlSrc) && /未查重\(/.test(radarHtmlSrc), "B站防撞车 -412 等风控报错不再静默误判为绿色无人做");
+
+// (i6) worker Shorts parsing + parseViewCount/parseDurationText
+const runWorkerShortsChecks = async () => {
+const modShort = await import(pathToFileURL(path.join(root, "worker", "proxy-core.js")).href);
+rec(modShort.parseViewCount("3,524回視聴") === 3524 && modShort.parseViewCount("1.2万回視聴") === 12000 && modShort.parseViewCount("1万回視聴") === 10000 && modShort.parseViewCount("1.2亿次观看") === 120000000 && modShort.parseViewCount("3.5K views") === 3500 && modShort.parseViewCount("1.5万回視聴 · 42 分前") === 15000, "worker parseViewCount 支持 万/亿/K/M/B 与日文回視聴", JSON.stringify(["3,524回視聴","1.2万回視聴","1万回視聴"].map(x => modShort.parseViewCount(x))));
+rec(modShort.parseDurationText("3:45") === 225 && modShort.parseDurationText("1:02:03") === 3723 && modShort.parseDurationText("PT3M45S") === 225 && modShort.parseDurationText("PT45S") === 45, "worker parseDurationText 同时支持 MM:SS / H:MM:SS / PT ISO");
+const mockShortInit = {
+  contents: { shelves: [
+    { shortsLockupViewModel: {
+      entityId: "shorts-shelf-item-MockShort01",
+      accessibilityText: "标题A, 1.2万回視聴, 42 分前 - ショート動画を再生",
+      overlayMetadata: { primaryText: { content: "标题A 真实标题" }, secondRow: { metadataParts: [{ text: { content: "1.2万回視聴 · 42 分前" } }] } },
+      onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: "MockShort01" }, commandMetadata: { webCommandMetadata: { url: "/shorts/MockShort01" } } } }
+    }},
+    { shortsLockupViewModel: { entityId: "shorts-shelf-item-MockShort02", accessibilityText: "标题B 无障碍, 3,524回視聴, 3 時間前 - ショート動画を再生" }},
+    { shortsLockupViewModel: { entityId: "shorts-shelf-item-MockShort03", accessibilityText: "标题C, 1万回視聴, 1 日前 - ショート動画を再生", overlayMetadata: { primaryText: { content: "标题C" } } } },
+    { reelItemRenderer: { videoId: "MockReel004", headline: { simpleText: "リール見出し" }, viewCountText: { simpleText: "2.5万回視聴" }, lengthText: { simpleText: "0:45" } } }
+  ]}
+};
+const parsedShorts = modShort.extractCandidatesFromYtInitialData(mockShortInit);
+const psById = Object.fromEntries(parsedShorts.map(x => [x.id, x]));
+rec(psById.MockShort01 && psById.MockShort01.title === "标题A 真实标题" && psById.MockShort01.views === 12000 && psById.MockShort01.is_short === true && psById.MockShort01.duration_sec === 0, "worker 解析 shortsLockupViewModel 真实标题/12000/0s", JSON.stringify(psById.MockShort01));
+rec(psById.MockShort02 && psById.MockShort02.title === "标题B 无障碍" && psById.MockShort02.views === 3524 && psById.MockShort02.is_short === true, "worker accessibilityText 兜底剥离标题/3524", JSON.stringify(psById.MockShort02));
+rec(psById.MockShort03 && psById.MockShort03.title === "标题C" && psById.MockShort03.views === 10000 && psById.MockShort03.duration_sec === 0, "worker 1万回視聴→10000 且不再硬塞 30s", JSON.stringify(psById.MockShort03));
+rec(psById.MockReel004 && psById.MockReel004.title === "リール見出し" && psById.MockReel004.views === 25000 && psById.MockReel004.duration_sec === 45 && psById.MockReel004.is_short === true, "worker reelItemRenderer 解析标题/25000/45s", JSON.stringify(psById.MockReel004));
+const rowS = modShort.buildCandidateRow("MockShort01", psById.MockShort01);
+rec(rowS.is_short === true && rowS.duration_sec === 0 && rowS.within_11min === true && rowS.duration_str === "0:00", "worker buildCandidateRow Shorts duration=0 仍 within_11min=true", JSON.stringify({ d: rowS.duration_sec, w: rowS.within_11min }));
+// Real sample check (if fixture exists)
+const realSample = path.join(root, "tests", "_fixtures", "yt_search_real_sample.html");
+if (fs.existsSync(realSample)) {
+  const rhtml = fs.readFileSync(realSample, "utf8");
+  const m0 = rhtml.match(/var ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/);
+  if (m0) {
+    const rinit = JSON.parse(m0[1]);
+    const rlist = modShort.extractCandidatesFromYtInitialData(rinit);
+    const rshorts = rlist.filter(x => x.is_short);
+    rec(rshorts.length >= 5 && rshorts.every(x => x.title && x.title.length > 0 && x.views > 0), "真实 YouTube 搜索样本 shortsLockupViewModel 全量解析出非空标题与真实播放量", `shorts=${rshorts.length} total=${rlist.length}`);
+    rec(rshorts.every(x => x.duration_sec === 0), "真实样本 Shorts 不再硬塞假 30s");
+    rec(rshorts.some(x => x.views === 15000 || x.views === 64000 || x.views === 100000), "真实样本含万单位播放量正确换算（1.5万→15000 等）", JSON.stringify(rshorts.slice(0,3).map(x => x.views)));
+  }
+}
+};
+
 // (j) proxy bili header
 let captured = null;
 globalThis.fetch = async (url, init) => {
@@ -710,6 +942,7 @@ globalThis.fetch = async (url, init) => {
 };
 globalThis.VCSStorage.setBiliCookie("SESSDATA=abc");
 (async () => {
+  await runWorkerShortsChecks();
   await P.biliNav();
   rec(captured && captured.url.endsWith("/api/bili/nav") && captured.init.headers["X-Bili-Cookie"] === "SESSDATA=abc", "proxy.biliNav 将 Cookie 放在 X-Bili-Cookie 请求头");
 

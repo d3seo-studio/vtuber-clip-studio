@@ -129,6 +129,24 @@
     merged.subtitles = merged.subtitles || {};
     merged.llm = merged.llm || {};
     merged.llm.default = merged.llm.default || { base_url: "", api_key: "", model: "", proxy_mode: "proxy" };
+    // One-time safe migration (v2): old caches hardcoded vision_ocr="deepseek-v4.1-flash"
+    // and audio_asr="whisper-1" on sub-slots with empty base_url/api_key, which silently
+    // overrode the user's global default model via resolveSlot(). Clear those once so
+    // sub-slots truly follow the global default. Manual per-slot models are preserved.
+    if (!merged._slot_def_migrated_v2) {
+      const LEGACY_DEFAULTS = ["deepseek-v4.1-flash", "whisper-1"];
+      for (const key of ["radar_dedup", "vision_ocr", "audio_asr", "translate", "long_audit", "custom_ai"]) {
+        const slot = merged.llm[key];
+        if (!slot || typeof slot !== "object") continue;
+        const baseUrl = String(slot.base_url || "").trim();
+        const apiKey = String(slot.api_key || "").trim();
+        const model = String(slot.model || "").trim();
+        if (!baseUrl && !apiKey && LEGACY_DEFAULTS.includes(model)) {
+          slot.model = "";
+        }
+      }
+      merged._slot_def_migrated_v2 = true;
+    }
     return merged;
   }
 

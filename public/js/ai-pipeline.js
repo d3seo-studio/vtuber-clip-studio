@@ -149,6 +149,30 @@
   // ---------------------------------------------------------------------------
   // Generic chat call through VCSProxy
   // ---------------------------------------------------------------------------
+  function withTimeout(promise, ms, label) {
+    const timeoutMs = Number(ms || 0);
+    if (!(timeoutMs > 0)) return promise;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`${label || "请求"}超时（${Math.round(timeoutMs / 1000)}s）`));
+      }, timeoutMs);
+      Promise.resolve(promise).then((v) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(v);
+      }, (e) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
   async function callChat(slot, messages, opts, logCb) {
     const o = opts || {};
     const P = proxy();
@@ -156,14 +180,15 @@
     if (o.ctrl) await o.ctrl.waitIfPaused();
     const onLog = typeof logCb === "function" ? logCb : () => {};
     onLog(`调用模型 ${slot.model}...`);
-    return P.aiChat({
+    return withTimeout(P.aiChat({
       base_url: slot.base_url,
       api_key: slot.api_key,
       model: slot.model,
       messages,
       temperature: o.temperature === undefined ? 0.2 : o.temperature,
       proxy_mode: slot.proxy_mode,
-    });
+      timeout_ms: Number(o.timeout_ms || 0),
+    }), Number(o.timeout_ms || 120000), "AI 接口调用");
   }
 
   function isReady(slot) {
@@ -463,7 +488,7 @@
 
     let pack;
     try {
-      const raw = await callChat(auSlot, [{ role: "user", content: auditPrompt }], { ctrl }, null);
+      const raw = await callChat(auSlot, [{ role: "user", content: auditPrompt }], { ctrl, timeout_ms: 90000 }, null);
       const m = String(raw || "").match(/\{[\s\S]*\}/);
       if (!m) throw new Error("长文复检未返回有效 JSON");
       pack = JSON.parse(m[0]);

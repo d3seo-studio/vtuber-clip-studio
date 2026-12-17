@@ -89,6 +89,23 @@
     } else if (o.body !== undefined) {
       init.body = o.body;
     }
+    const timeoutMs = Number(o.timeout_ms || o.timeout || 0);
+    if (timeoutMs > 0 && typeof AbortController !== "undefined") {
+      const ctrl = new AbortController();
+      init.signal = ctrl.signal;
+      const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
+      try {
+        const res = await fetch(buildProxyUrl(path), init);
+        return await parseResponse(res);
+      } catch (e) {
+        if (e && (e.name === "AbortError" || /abort/i.test(String(e.message || "")))) {
+          throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）：接口长时间未响应`);
+        }
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     const res = await fetch(buildProxyUrl(path), init);
     return parseResponse(res);
   }
@@ -139,6 +156,7 @@
     const data = await proxyFetch("/api/proxy/ai", {
       method: "POST",
       json: { base_url: baseUrl, path, api_key: apiKey, method: o.method || "POST", payload: o.method === "GET" ? undefined : payload, query: o.query },
+      timeout_ms: Number(o.timeout_ms || 120000),
     });
     if (o.returnFull) return data;
     const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;

@@ -70,20 +70,40 @@ def fmt_duration(sec) -> str:
 
 
 def parse_view_count(txt: str) -> int:
-    m = re.search(r"([\d.,]+)\s*([KMB])?", str(txt or ""), re.I)
-    if not m:
+    if txt is None:
         return 0
+    s = str(txt).replace("\u00a0", " ")
+    if not s.strip():
+        return 0
+    mk = re.search(
+        r"([\d.,]+)\s*(万|萬|亿|億|[KMB])?\s*(?:回視聴|次观看|次觀看|view|views|播放|观看|視聴)",
+        s,
+        re.I,
+    )
+    raw = mk if mk else re.search(r"([\d.,]+)\s*(万|萬|亿|億|[KMB])?", s, re.I)
+    if not raw:
+        return 0
+    num_str = raw.group(1)
+    num_str = num_str.replace(",", "")
     try:
-        n = float(m.group(1).replace(",", ""))
+        n = float(num_str)
     except Exception:
         return 0
-    suf = (m.group(2) or "").upper()
-    if suf == "K":
-        n *= 1e3
-    elif suf == "M":
-        n *= 1e6
-    elif suf == "B":
-        n *= 1e9
+    if not (n == n) or n in (float("inf"), float("-inf")):
+        return 0
+    suf = raw.group(2) or ""
+    if suf in ("万", "萬"):
+        n *= 10000
+    elif suf in ("亿", "億"):
+        n *= 100000000
+    else:
+        u = suf.upper()
+        if u == "K":
+            n *= 1e3
+        elif u == "M":
+            n *= 1e6
+        elif u == "B":
+            n *= 1e9
     return int(round(n))
 
 
@@ -93,6 +113,31 @@ def parse_iso_duration(iso: str) -> int:
         return 0
     d, h, mi, s = (float(x or 0) for x in m.groups())
     return int(round(d * 86400 + h * 3600 + mi * 60 + s))
+
+
+def parse_duration_text(txt) -> int:
+    """Unified duration parser: H:MM:SS / MM:SS / ISO-8601 (PT...) / plain seconds."""
+    if txt is None:
+        return 0
+    if isinstance(txt, (int, float)):
+        return int(round(txt)) if txt > 0 else 0
+    s = str(txt).strip()
+    if not s:
+        return 0
+    if s.upper().startswith("P"):
+        iso = parse_iso_duration(s)
+        if iso > 0:
+            return iso
+    mm = re.search(r"(?:^|\s)(\d{1,3}):(\d{2}):(\d{2})(?:\s|$)", s)
+    if mm:
+        return int(mm.group(1)) * 3600 + int(mm.group(2)) * 60 + int(mm.group(3))
+    ms = re.search(r"(?:^|\s)(\d{1,3}):(\d{2})(?:\s|$)", s)
+    if ms:
+        return int(ms.group(1)) * 60 + int(ms.group(2))
+    plain = re.match(r"^(\d+(?:\.\d+)?)\s*(?:s|sec|秒)?$", s, re.I)
+    if plain:
+        return max(0, int(round(float(plain.group(1)))))
+    return 0
 
 
 def filter_candidates_by_duration(candidates: list[dict], max_sec: int = MAX_DURATION_SEC) -> list[dict]:
@@ -166,6 +211,192 @@ def _text_of_runs(obj) -> str:
     return ""
 
 
+SHORTS_TIME_PART_RE = re.compile(
+    r"(\d+\s*(?:秒前|分前|時間前|日前|週間前|か月前|年前|seconds? ago|minutes? ago|hours? ago|days? ago|weeks? ago|months? ago|years? ago))",
+    re.I,
+)
+
+
+def _extract_shorts_id(sh) -> str:
+    if not isinstance(sh, dict):
+        return ""
+    cand = []
+    tap = ((sh.get("onTap") or {}).get("innertubeCommand")) or {}
+    if isinstance(tap, dict):
+        rwe = tap.get("reelWatchEndpoint")
+        if isinstance(rwe, dict) and rwe.get("videoId"):
+            cand.append(rwe.get("videoId"))
+        we = tap.get("watchEndpoint")
+        if isinstance(we, dict) and we.get("videoId"):
+            cand.append(we.get("videoId"))
+        url = ((tap.get("commandMetadata") or {}).get("webCommandMetadata") or {}).get("url")
+        if url:
+            mm = re.search(r"/shorts/([A-Za-z0-9_-]{11})", str(url))
+            if mm:
+                cand.append(mm.group(1))
+    for k in ("videoId", "contentId"):
+        if sh.get(k):
+            cand.append(sh.get(k))
+    ent = sh.get("entityId")
+    if ent:
+        s = str(ent)
+        mm = re.search(r"shorts-shelf-item-([A-Za-z0-9_-]{11})", s)
+        if mm:
+            cand.append(mm.group(1))
+        elif YT_ID_RE.match(s):
+            cand.append(s)
+    for c in cand:
+        if c and YT_ID_RE.match(str(c)):
+            return str(c)
+    return ""
+
+
+def _shorts_title_from_a11y(a11y: str) -> str:
+    s = str(a11y or "").strip()
+    if not s:
+        return ""
+    cut = s.find(", ")
+    if cut > 0:
+        head = s[:cut].strip()
+        rest = s[cut + 2:]
+        if re.search(r"回視聴|次观看|views?|播放|\d", rest, re.I):
+            return head
+    out = re.sub(r"\s*-\s*ショート動画を再生\s*$", "", s)
+    out = re.sub(r"\s*-\s*Shorts\s*$", "", out, flags=re.I)
+    return out.strip()
+
+
+def _extract_views_from_a11y(a11y: str) -> int:
+    m = re.search(
+        r"([\d.,]+\s*(?:万|萬|亿|億|[KMB])?)\s*(?:回視聴|次观看|views?|播放)",
+        str(a11y or ""),
+        re.I,
+    )
+    return parse_view_count(m.group(0)) if m else 0
+
+
+def _extract_shorts_lockup_candidates(sh: dict) -> list[dict]:
+    out = []
+    if not isinstance(sh, dict):
+        return out
+    vid = _extract_shorts_id(sh)
+    if not vid:
+        return out
+    om = sh.get("overlayMetadata") or {}
+    title = ""
+    pt = om.get("primaryText")
+    if isinstance(pt, dict) and pt.get("content"):
+        title = str(pt.get("content"))
+    if not title:
+        hd = sh.get("headline")
+        if isinstance(hd, dict):
+            title = str(hd.get("content") or hd.get("simpleText") or "")
+    if not title:
+        tt = sh.get("title")
+        if isinstance(tt, dict):
+            title = str(tt.get("content") or tt.get("simpleText") or "")
+    if not title:
+        title = _shorts_title_from_a11y(str(sh.get("accessibilityText") or ""))
+    title = title.strip()
+    views = 0
+    published = ""
+    second_row = om.get("secondRow") or om.get("secondaryText") or {}
+    parts = second_row.get("metadataParts") if isinstance(second_row, dict) else None
+    if isinstance(parts, list):
+        for p in parts:
+            t = str(((p or {}).get("text") or {}).get("content") or "") if isinstance(p, dict) else ""
+            if not t:
+                continue
+            if not views:
+                views = parse_view_count(t)
+            tm = SHORTS_TIME_PART_RE.search(t)
+            if tm:
+                published = tm.group(1).strip()
+    sec_text = ""
+    if isinstance(second_row, dict):
+        sec_text = str(second_row.get("content") or second_row.get("simpleText") or "")
+    if sec_text:
+        if not views:
+            views = parse_view_count(sec_text)
+        if not published:
+            tm = SHORTS_TIME_PART_RE.search(sec_text)
+            if tm:
+                published = tm.group(1).strip()
+    if not views:
+        for key in ("viewCountText", "shortViewCountText"):
+            vt = sh.get(key)
+            if isinstance(vt, dict):
+                views = parse_view_count(str(vt.get("simpleText") or vt.get("content") or ""))
+            elif vt:
+                views = parse_view_count(str(vt))
+            if views:
+                break
+    if not views:
+        views = _extract_views_from_a11y(str(sh.get("accessibilityText") or ""))
+    if not published:
+        tm = SHORTS_TIME_PART_RE.search(str(sh.get("accessibilityText") or ""))
+        if tm:
+            published = tm.group(1).strip()
+    duration = 0
+    dm_any = sh.get("lengthText") or sh.get("durationText")
+    if isinstance(dm_any, dict):
+        duration = parse_duration_text(str(dm_any.get("simpleText") or dm_any.get("content") or ""))
+    elif dm_any:
+        duration = parse_duration_text(str(dm_any))
+    if not duration:
+        a11y = str(sh.get("accessibilityText") or "")
+        cm = re.search(r"(\d{1,3}:\d{2})", a11y)
+        if cm:
+            duration = parse_duration_text(cm.group(1))
+    out.append({
+        "id": vid,
+        "title": title,
+        "channel": "",
+        "views": views,
+        "published": published,
+        "duration_sec": duration,
+        "is_short": True,
+    })
+    return out
+
+
+def _extract_reel_item_candidates(r: dict) -> list[dict]:
+    out = []
+    if not isinstance(r, dict):
+        return out
+    vid = str(r.get("videoId") or _extract_shorts_id(r) or "")
+    if not YT_ID_RE.match(vid):
+        return out
+    title = _text_of_runs(r.get("headline")) or str((r.get("headline") or {}).get("simpleText") or "") if isinstance(r.get("headline"), dict) else ""
+    if not title:
+        tt = r.get("title")
+        if isinstance(tt, dict):
+            title = str(tt.get("simpleText") or tt.get("content") or "")
+        elif tt:
+            title = str(tt)
+    views = 0
+    for key in ("viewCountText", "shortViewCountText"):
+        vt = r.get(key)
+        if isinstance(vt, dict):
+            views = parse_view_count(str(vt.get("simpleText") or vt.get("content") or _text_of_runs(vt)))
+        elif vt:
+            views = parse_view_count(str(vt))
+        if views:
+            break
+    dur = 0
+    lt = r.get("lengthText")
+    if isinstance(lt, dict):
+        dur = parse_duration_text(str(lt.get("simpleText") or lt.get("content") or ""))
+    elif lt:
+        dur = parse_duration_text(str(lt))
+    ch = _text_of_runs(r.get("ownerText")) or _text_of_runs(r.get("shortBylineText"))
+    out.append({
+        "id": vid, "title": title, "channel": ch, "views": views,
+        "published": "", "duration_sec": dur, "is_short": True,
+    })
+    return out
+
+
 def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
     by_id: dict[str, dict] = {}
     if not isinstance(initial_data, (dict, list)):
@@ -174,6 +405,11 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
         raw = json.dumps(initial_data, ensure_ascii=False)
     except Exception:
         return []
+
+    def ensure_rec(vid: str) -> dict:
+        if vid not in by_id:
+            by_id[vid] = {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False}
+        return by_id[vid]
 
     # 按对象边界解析每个 videoRenderer，避免把「下一个视频的 lengthText」错配到上一个视频
     for mObj in re.finditer(r'"videoRenderer"\s*:\s*(\{)', raw):
@@ -209,8 +445,9 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
         dur = 0
         if ml:
             dur = int(ml.group(1)) * 3600 + int(ml.group(2)) * 60 + int(ml.group(3)) if ml.group(3) else int(ml.group(1)) * 60 + int(ml.group(2))
-        rec = by_id.setdefault(vid, {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False})
-        rec["duration_sec"] = max(int(rec.get("duration_sec") or 0), dur)
+        rec = ensure_rec(vid)
+        if not rec.get("duration_sec") and dur:
+            rec["duration_sec"] = dur
 
     for m in re.finditer(
         r'"contentId"\s*:\s*"([A-Za-z0-9_-]{11})"[\s\S]{0,2000}?'
@@ -219,12 +456,12 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
     ):
         vid = m.group(1)
         dur = int(m.group(2)) * 60 + int(m.group(3))
-        rec = by_id.setdefault(vid, {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False})
+        rec = ensure_rec(vid)
         if not rec.get("duration_sec"):
             rec["duration_sec"] = dur
 
     def walk(node, depth=0):
-        if depth > 14:
+        if depth > 16:
             return
         if isinstance(node, list):
             for x in node:
@@ -236,12 +473,14 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
         if isinstance(vr, dict):
             vid = vr.get("videoId") or ""
             if YT_ID_RE.match(vid):
-                rec = by_id.setdefault(vid, {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False})
+                rec = ensure_rec(vid)
                 title = _text_of_runs(vr.get("title"))
                 ch = _text_of_runs(vr.get("ownerText")) or _text_of_runs(vr.get("longBylineText")) or _text_of_runs(vr.get("shortBylineText"))
                 views = parse_view_count(_text_of_runs(vr.get("viewCountText")) or _text_of_runs(vr.get("shortViewCountText")))
                 pub = _text_of_runs(vr.get("publishedTimeText"))
-                dur = parse_iso_duration((vr.get("lengthText") or {}).get("simpleText") or _text_of_runs(vr.get("lengthText")))
+                lv_obj = vr.get("lengthText")
+                dur_txt = str((lv_obj or {}).get("simpleText") or _text_of_runs(lv_obj)) if isinstance(lv_obj, dict) else str(lv_obj or "")
+                dur = parse_duration_text(dur_txt)
                 if title:
                     rec["title"] = title
                 if ch:
@@ -256,7 +495,7 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
         if isinstance(lv, dict) and str(lv.get("contentType") or "").upper() == "LOCKUP_CONTENT_TYPE_VIDEO":
             vid = lv.get("contentId") or ""
             if YT_ID_RE.match(vid):
-                rec = by_id.setdefault(vid, {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False})
+                rec = ensure_rec(vid)
                 md = ((lv.get("metadata") or {}).get("lockupMetadataViewModel")) or {}
                 title = _text_of_runs(md.get("title"))
                 if title:
@@ -274,17 +513,128 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
                                 rec["views"] = v
                         elif "ago" in txt.lower() or "前" in txt:
                             rec["published"] = txt
+        sh = node.get("shortsLockupViewModel")
+        if isinstance(sh, dict):
+            for item in _extract_shorts_lockup_candidates(sh):
+                rec = ensure_rec(item["id"])
+                rec["is_short"] = True
+                if item.get("title"):
+                    rec["title"] = item["title"]
+                if item.get("channel"):
+                    rec["channel"] = item["channel"]
+                if item.get("views"):
+                    rec["views"] = item["views"]
+                if item.get("published"):
+                    rec["published"] = item["published"]
+                if item.get("duration_sec"):
+                    rec["duration_sec"] = item["duration_sec"]
+        rl = node.get("reelItemRenderer")
+        if isinstance(rl, dict):
+            for item in _extract_reel_item_candidates(rl):
+                rec = ensure_rec(item["id"])
+                rec["is_short"] = True
+                if item.get("title"):
+                    rec["title"] = item["title"]
+                if item.get("channel"):
+                    rec["channel"] = item["channel"]
+                if item.get("views"):
+                    rec["views"] = item["views"]
+                if item.get("duration_sec"):
+                    rec["duration_sec"] = item["duration_sec"]
         for k, v in node.items():
             walk(v, depth + 1)
 
     walk(initial_data)
 
+    # Raw fallback for shorts shelf item IDs and reelItemRenderer
+    for m in re.finditer(r'"entityId"\s*:\s*"shorts-shelf-item-([A-Za-z0-9_-]{11})"', raw):
+        ensure_rec(m.group(1))["is_short"] = True
     for m in re.finditer(r'"reelItemRenderer"\s*:\s*\{[\s\S]*?"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"', raw):
-        vid = m.group(1)
-        rec = by_id.setdefault(vid, {"id": vid, "duration_sec": 0, "title": "", "channel": "", "views": 0, "published": "", "is_short": False})
-        rec["is_short"] = True
+        ensure_rec(m.group(1))["is_short"] = True
 
     return list(by_id.values())
+
+
+def build_candidate_row(vid: str, c: dict, force_short: bool = False) -> dict:
+    dur = max(0, int(round(float((c or {}).get("duration_sec") or 0))))
+    is_short = bool((c or {}).get("is_short")) or bool(force_short)
+    title = html_lib.unescape(HTML_TAG_RE.sub("", str((c or {}).get("title") or "")))
+    within = (dur == 0 or dur <= MAX_DURATION_SEC) if is_short else (0 < dur <= MAX_DURATION_SEC)
+    return {
+        "id": vid,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "title": title,
+        "channel": (c or {}).get("channel") or "",
+        "views": int((c or {}).get("views") or 0),
+        "duration_sec": dur,
+        "duration_str": fmt_duration(dur),
+        "is_short": is_short,
+        "within_11min": within,
+        "frame_urls": [f"https://i.ytimg.com/vi/{vid}/{i}.jpg" for i in (1, 2, 3)],
+        "bilibili_id_hits": [],
+        "bilibili_source_hits": [],
+    }
+
+
+def enrich_short_candidate(sid: str) -> dict:
+    """Fill real title/views/duration for regex-only Shorts by fetching /shorts/<id> (fallback /watch?v=<id>)."""
+    headers = {"User-Agent": UA, "Accept-Language": "ja,en;q=0.9"}
+
+    def fetch_text(u: str) -> str:
+        try:
+            req = urllib.request.Request(u, headers=headers)
+            with urllib.request.urlopen(req, timeout=8.0) as r:
+                if getattr(r, "status", 200) != 200:
+                    return ""
+                return r.read().decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+
+    title, views, dur = "", 0, 0
+
+    def parse_meta(h: str):
+        nonlocal title, views, dur
+        if not h:
+            return
+        if not title:
+            og = re.search(r'<meta property="og:title" content="([^"]+)"', h)
+            if og:
+                title = html_lib.unescape(og.group(1).replace("&quot;", '"').replace("&#39;", "'").replace("&amp;", "&"))
+        if not views or not dur:
+            pr_m = re.search(r"var ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});\s*(?:var|</script>)", h)
+            if pr_m:
+                try:
+                    pr = json.loads(pr_m.group(1))
+                    vd = pr.get("videoDetails") or {}
+                    if not dur and vd.get("lengthSeconds"):
+                        dur = int(round(float(vd.get("lengthSeconds") or 0)))
+                    if not views and vd.get("viewCount"):
+                        views = int(vd.get("viewCount") or 0)
+                    if not title and vd.get("title"):
+                        title = str(vd.get("title"))
+                except Exception:
+                    pass
+        if not views:
+            vc = re.search(r'"viewCount"\s*:\s*\{[^}]*?"simpleText"\s*:\s*"([^"]+)"', h)
+            if vc:
+                views = parse_view_count(vc.group(1))
+        if not dur:
+            dm = re.search(r'"lengthSeconds"\s*:\s*"(\d+)"', h)
+            if dm:
+                dur = int(dm.group(1)) or 0
+
+    h1 = fetch_text(f"{YT_BASE}/shorts/{sid}")
+    parse_meta(h1)
+    if not title or not views or not dur:
+        h2 = fetch_text(f"{YT_BASE}/watch?v={sid}")
+        parse_meta(h2)
+        if not h1:
+            h1 = h2
+    if not title and h1:
+        mr = re.search(r"<title>([^<]*)</title>", h1)
+        if mr:
+            title = html_lib.unescape(re.sub(r"\s*-\s*YouTube\s*$", "", mr.group(1)).strip())
+    return {"id": sid, "title": title, "channel": "", "views": views, "duration_sec": dur, "is_short": True}
 
 
 def validate_target_url(raw_url: str, allow_local: bool = False):
@@ -693,22 +1043,8 @@ class Handler(BaseHTTPRequestHandler):
         candidates = []
         if init:
             for c in extract_candidates_from_yt_initial_data(init):
-                vid = c["id"]
-                dur = int(c.get("duration_sec") or 0)
-                candidates.append({
-                    "id": vid,
-                    "url": f"https://www.youtube.com/watch?v={vid}",
-                    "title": html_lib.unescape(c.get("title") or ""),
-                    "channel": c.get("channel") or "",
-                    "views": int(c.get("views") or 0),
-                    "duration_sec": dur,
-                    "duration_str": fmt_duration(dur),
-                    "is_short": bool(c.get("is_short")) or dur <= 60,
-                    "within_11min": 0 < dur <= MAX_DURATION_SEC,
-                    "frame_urls": [f"https://i.ytimg.com/vi/{vid}/{i}.jpg" for i in (1, 2, 3)],
-                    "bilibili_id_hits": [],
-                    "bilibili_source_hits": [],
-                })
+                candidates.append(build_candidate_row(c["id"], c))
+        bare_shorts = []
         if include_shorts:
             seen = {c["id"] for c in candidates}
             for m in re.finditer(r"/shorts/([A-Za-z0-9_-]{11})", html):
@@ -716,20 +1052,39 @@ class Handler(BaseHTTPRequestHandler):
                 if sid in seen:
                     continue
                 seen.add(sid)
-                candidates.append({
-                    "id": sid,
-                    "url": f"https://www.youtube.com/shorts/{sid}",
-                    "title": "",
-                    "channel": "",
-                    "views": 0,
-                    "duration_sec": 30,
-                    "duration_str": "0:30",
-                    "is_short": True,
-                    "within_11min": True,
-                    "frame_urls": [f"https://i.ytimg.com/vi/{sid}/{i}.jpg" for i in (1, 2, 3)],
-                    "bilibili_id_hits": [],
-                    "bilibili_source_hits": [],
-                })
+                row = build_candidate_row(sid, {"title": "", "views": 0, "duration_sec": 0}, force_short=True)
+                row["url"] = f"https://www.youtube.com/shorts/{sid}"
+                candidates.append(row)
+                if not row["title"]:
+                    bare_shorts.append(row)
+        if bare_shorts:
+            batch = bare_shorts[:6]
+            results = [None] * len(batch)
+            def _enrich(idx, row):
+                try:
+                    results[idx] = enrich_short_candidate(row["id"])
+                except Exception:
+                    results[idx] = None
+            threads = []
+            for i, row in enumerate(batch):
+                t = threading.Thread(target=_enrich, args=(i, row), daemon=True)
+                t.start()
+                threads.append(t)
+            for t in threads:
+                t.join(timeout=10.0)
+            for i, row in enumerate(batch):
+                info = results[i]
+                if not isinstance(info, dict):
+                    continue
+                if info.get("title"):
+                    row["title"] = html_lib.unescape(str(info["title"]))
+                if info.get("views"):
+                    row["views"] = int(info["views"])
+                if info.get("duration_sec"):
+                    d = int(info["duration_sec"])
+                    row["duration_sec"] = d
+                    row["duration_str"] = fmt_duration(d)
+                row["within_11min"] = row["duration_sec"] == 0 or row["duration_sec"] <= MAX_DURATION_SEC
         filtered = filter_candidates_by_duration(candidates, max_dur)
         filtered.sort(key=lambda x: (bool(x.get("within_11min")), int(x.get("views") or 0)), reverse=True)
         return self.send_json({

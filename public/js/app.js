@@ -257,11 +257,15 @@
     const firstHit = ownHit || realIdHits[0] || srcHits[0] || aiHit[0] || null;
     const hitUrl = firstHit ? (firstHit.url || `https://www.bilibili.com/video/${firstHit.bvid}/`) : "";
     const dur = Number(c.duration_sec || 0);
-    const durLabel = c.duration_str || (dur ? `${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, "0")}` : "?");
+    const durLabel = dur > 0
+      ? (c.duration_str && c.duration_str !== "0:00" ? c.duration_str : `${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, "0")}`)
+      : (c.is_short ? "Shorts" : "?");
     let biliBadge = ownHit
       ? `<span class="tag pw-pill-purple">🟣 我自己发过</span>`
       : realIdHits.length ? `<span class="tag red">🔴 B站已有熟肉</span>`
       : srcHits.length ? `<span class="tag yellow">🟡 B站有同场切片</span>`
+      : (c.bili_check_error || (c.bili_check_code && c.bili_check_code !== 0))
+        ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站接口受限，请配置 B 站 Cookie 后重试")}">⚠️ 未查重(${escapeHtml(String(c.bili_check_code || "受限"))}需Cookie)</span>`
       : `<span class="tag green">🟢 B站还没人做</span>`;
     if (c.ai_status === "own") biliBadge = `<span class="tag pw-pill-purple">🟣 我自己发过</span>`;
     else if (c.ai_status === "red" && !ownHit) biliBadge = `<span class="tag red">🔴 B站已有熟肉</span>`;
@@ -336,6 +340,16 @@
     }
     const sec = $("#radarSections");
     if (sec) sec.innerHTML = html || `<div class="empty-state">暂无匹配的今日候选，点右上角「🔄 刷新今日推荐」拉取最新切片！</div>`;
+    const meta = $("#radarMeta");
+    if (meta) {
+      const gen = (state.radar && state.radar.generated_at) || "尚未刷新";
+      const allC1 = ((state.radar && state.radar.candidates) || []).length;
+      const allC2 = ((state.radar && state.radar.gta_hot_candidates) || []).length;
+      const countText = hideHit
+        ? `显示 ${regulars.length}/${allC1} 条候选 · 热门活动专区 ${gtas.length}/${allC2} 条`
+        : `今日候选 ${allC1} 条 · 热门活动专区 ${allC2} 条`;
+      meta.textContent = `更新时间：${gen} · ${countText} · 已强制过滤 > 11 分钟视频`;
+    }
 
     $$(".btn-pick").forEach((btn) => {
       btn.onclick = () => openCandidateInWorkbench(btn.dataset);
@@ -346,9 +360,14 @@
         const old = btn.textContent;
         btn.textContent = "🛡️ 查重中...";
         try {
-          await crossCheckCandidateById(btn.dataset.id);
+          const chk = await crossCheckCandidateById(btn.dataset.id);
+          saveRadarToStorage(state.radar);
           renderRadar();
-          showLog("🛡️ 防撞车查重完成", `候选 ${btn.dataset.id} 已完成 B 站检索`);
+          if (chk && chk.blocked) {
+            showLog(`⚠️ B 站查重被风控拦截（${chk.code}）`, `请在「🔌 AI 与 B 站配置」填写或更新 B 站 Cookie 后重试 · ${chk.message || "request was banned"}`);
+          } else {
+            showLog("🛡️ 防撞车查重完成", `候选 ${btn.dataset.id} 已完成 B 站检索并保存结果`);
+          }
         } catch (e) {
           showLog("❌ 查重失败", e.message || String(e));
         } finally {
@@ -382,6 +401,13 @@
     // 1) Search Bilibili with the YouTube ID (matches radar.py)
     try {
       const res = await P.biliSearch(c.id, { pageSize: 5, cookie });
+      if (res && res.ok === false) {
+        c.bili_check_code = Number(res.code !== undefined ? res.code : -1);
+        c.bili_check_error = res.message || res.error || `B站接口受限 (${c.bili_check_code})`;
+        return { blocked: true, code: c.bili_check_code, message: c.bili_check_error };
+      }
+      delete c.bili_check_code;
+      delete c.bili_check_error;
       const hits = [];
       for (const it of (res.results || [])) {
         hits.push({
@@ -399,6 +425,11 @@
       if (c.title && c.title.trim().length >= 6) {
         try {
           const res2 = await P.biliSearch(c.title.trim().slice(0, 60), { pageSize: 5, cookie });
+          if (res2 && res2.ok === false && !hits.length) {
+            c.bili_check_code = Number(res2.code !== undefined ? res2.code : -1);
+            c.bili_check_error = res2.message || res2.error || `B站接口受限 (${c.bili_check_code})`;
+            return { blocked: true, code: c.bili_check_code, message: c.bili_check_error };
+          }
           for (const it of (res2.results || [])) {
             if (!it.bvid || seen.has(it.bvid)) continue;
             seen.add(it.bvid);
@@ -432,6 +463,7 @@
       c.bilibili_id_hits = enriched;
       const ownAuthor = ((state.config && state.config.radar && state.config.radar.own_bili_author) || "").trim().toLowerCase();
       c.own_hit = ownAuthor ? (enriched.find((h) => (h.author || "").trim().toLowerCase() === ownAuthor) || null) : null;
+      return { blocked: false, hits: enriched.length };
     } catch (e) {
       throw e;
     }
@@ -451,6 +483,127 @@
     }).catch((e) => showLog("❌ 创建项目失败", e.message || String(e)));
   }
 
+  // Bounded concurrency pool: run async fn over items with at most `limit` in flight.
+  async function mapPool(items, limit, fn) {
+    const list = Array.isArray(items) ? items : [];
+    const max = Math.max(1, Number(limit) || 3);
+    const results = new Array(list.length);
+    let next = 0;
+    const worker = async () => {
+      while (true) {
+        const i = next++;
+        if (i >= list.length) return;
+        try { results[i] = await fn(list[i], i); }
+        catch (e) { results[i] = { __error: e }; }
+      }
+    };
+    const workers = [];
+    for (let k = 0; k < Math.min(max, list.length); k++) workers.push(worker());
+    await Promise.all(workers);
+    return results;
+  }
+
+  // Excluded / favorite channel matchers (fuzzy by name or @handle).
+  function normChKey(s) {
+    let v = String(s || "").trim().toLowerCase();
+    if (v.startsWith("@")) v = v.slice(1);
+    v = v.replace(/\s+/g, " ");
+    return v;
+  }
+  function channelMatches(c, ch) {
+    if (!ch) return false;
+    const hay = `${c && c.channel || ""}`.toLowerCase();
+    const hayNorm = normChKey(hay);
+    const names = [ch.name, ch.handle, ch.title, ch.owner].filter(Boolean).map(normChKey).filter(Boolean);
+    if (!names.length) return false;
+    for (const n of names) {
+      if (hay && (hay.includes(n) || hayNorm.includes(n))) return true;
+      if (hay && n.includes(hayNorm) && hayNorm.length >= 3) return true;
+    }
+    return false;
+  }
+  function isExcludedByChannel(c, radarCfg) {
+    const list = (radarCfg && radarCfg.excluded_channels) || [];
+    if (!list.length) return false;
+    const maxSec = Number(radarCfg.excluded_short_max_sec === undefined ? 180 : radarCfg.excluded_short_max_sec);
+    const dur = Number(c && c.duration_sec || 0);
+    // Excluded channels are skipped when the clip is short (<= excluded_short_max_sec);
+    // for Shorts with unknown duration (0), treat as short.
+    const isShortEnough = (dur > 0 && isFinite(dur)) ? dur <= maxSec : Boolean(c && c.is_short);
+    if (!isShortEnough && dur > maxSec) return false;
+    for (const ch of list) {
+      if (channelMatches(c, ch)) return true;
+    }
+    return false;
+  }
+  function isFavoriteByChannel(c, radarCfg) {
+    const list = (radarCfg && radarCfg.favorite_channels) || [];
+    if (!list.length) return false;
+    for (const ch of list) {
+      if (channelMatches(c, ch)) return true;
+    }
+    return false;
+  }
+
+  // Fair per-target aggregation: every tracked target gets up to `perTargetMax` clips,
+  // sorted by (within_11min, views). Shared clips append additional target names to vtubers.
+  function buildFairRadarCandidates(perTargetClips, opts) {
+    const o = opts || {};
+    const perTargetMax = Math.max(1, Number(o.perTargetMax) || 6);
+    const maxTotal = Number(o.maxTotal) || 0;
+    const seen = new Map(); // id -> row
+    const order = []; // target order -> list of clip ids (best first)
+    const targetIdsPerClip = new Map();
+    for (const group of perTargetClips || []) {
+      const t = group.target || {};
+      const name = t.cn || t.id || "候选";
+      const clips = (group.candidates || [])
+        .filter((c) => c && c.id)
+        .filter((c) => {
+          const d = Number(c.duration_sec);
+          return !(isFinite(d) && d > MAX_DURATION_SEC);
+        })
+        .slice()
+        .sort((a, b) => (Number(Boolean(b.within_11min)) - Number(Boolean(a.within_11min))) || (Number(b.views || 0) - Number(a.views || 0)))
+        .slice(0, perTargetMax);
+      for (const c of clips) {
+        const vid = String(c.id);
+        if (!seen.has(vid)) {
+          seen.set(vid, Object.assign({}, c, {
+            vtubers: [name],
+            agency: t.agency || c.agency || "",
+            bilibili_id_hits: c.bilibili_id_hits || [],
+            bilibili_source_hits: c.bilibili_source_hits || [],
+          }));
+          targetIdsPerClip.set(vid, [name]);
+        } else {
+          const row = seen.get(vid);
+          const names = row.vtubers || [];
+          if (!names.includes(name)) names.push(name);
+          row.vtubers = names;
+          if (!row.agency && t.agency) row.agency = t.agency;
+        }
+      }
+      order.push(clips.map((c) => String(c.id)));
+    }
+    // Interleave (round-robin) across targets so each target is represented in the early positions,
+    // then cap to maxTotal if provided.
+    const outIds = [];
+    const emitted = new Set();
+    const maxLen = order.reduce((m, arr) => Math.max(m, arr.length), 0);
+    for (let pos = 0; pos < maxLen; pos++) {
+      for (const arr of order) {
+        const vid = arr[pos];
+        if (!vid || emitted.has(vid)) continue;
+        emitted.add(vid);
+        outIds.push(vid);
+        if (maxTotal && outIds.length >= maxTotal) break;
+      }
+      if (maxTotal && outIds.length >= maxTotal) break;
+    }
+    return outIds.map((id) => seen.get(id)).filter(Boolean);
+  }
+
   async function runRadarScan() {
     const cfg = state.config || {};
     const radarCfg = cfg.radar || {};
@@ -459,80 +612,142 @@
       alertModal("请先在「🎭 管人图鉴 & 追踪」里选择至少一个追踪目标");
       return;
     }
-    const maxTargets = Math.min(targets.length, 8);
     const maxDur = Math.min(MAX_DURATION_SEC, Number(radarCfg.max_duration_sec || MAX_DURATION_SEC));
-    const seen = new Map();
+    const includeShorts = radarCfg.include_shorts !== false;
+    const perTargetMax = Math.max(1, Number(radarCfg.per_target_max || 6));
+    const maxTotal = Math.max(60, targets.length * perTargetMax);
     const gtaList = [];
     const cookie = S.getBiliCookie ? S.getBiliCookie() : "";
-    showLog("📡 正在刷新今日推荐", `正在通过纯 fetch 代理检索 ${maxTargets} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
-    for (let i = 0; i < maxTargets; i++) {
-      const t = targets[i];
+    showLog("📡 正在刷新今日推荐", `正在通过纯 fetch 代理检索全部 ${targets.length} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
+    // 1) Scan ALL targets with a bounded concurrency pool (3 in flight)
+    let doneCount = 0;
+    const perTargetResults = await mapPool(targets, 3, async (t) => {
       try {
-        const data = await P.ytRadar({ query: t.query || t.cn, max_duration_sec: maxDur, include_shorts: radarCfg.include_shorts !== false, limit: 12 });
-        for (const c of (data.candidates || [])) {
-          const d = Number(c.duration_sec);
-          if (isFinite(d) && d > MAX_DURATION_SEC) continue;
-          if (t.require_jp_kana !== false && c.title && !/[\u3040-\u309F\u30A0-\u30FF]/.test(c.title)) continue;
-          const vid = c.id;
-          if (!vid) continue;
-          if (!seen.has(vid)) {
-            seen.set(vid, Object.assign({}, c, {
-              vtubers: [t.cn || t.id || "候选"],
-              agency: t.agency || "",
-              bilibili_id_hits: c.bilibili_id_hits || [],
-              bilibili_source_hits: [],
-            }));
-          }
-        }
+        const data = await P.ytRadar({
+          query: t.query || t.cn,
+          max_duration_sec: maxDur,
+          include_shorts: includeShorts,
+          limit: 12,
+        });
+        doneCount += 1;
+        return { target: t, candidates: data.candidates || [] };
       } catch (e) {
+        doneCount += 1;
         showLog("⚠️ 雷达检索部分失败", `${t.cn || t.id}: ${e.message || e}`);
+        return { target: t, candidates: [], __error: e };
       }
+    });
+    // Flatten + filter per target (kana / excluded / favorites), keep per-target groups for fair quotas
+    const groupsFiltered = [];
+    const excludedSkipped = [];
+    const favBoost = [];
+    for (const grp of perTargetResults) {
+      if (!grp || grp.__error) continue;
+      const t = grp.target || {};
+      const kept = [];
+      for (const c of (grp.candidates || [])) {
+        if (!c || !c.id) continue;
+        const d = Number(c.duration_sec);
+        if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+        if (t.require_jp_kana !== false && c.title && !/[\u3040-\u309F\u30A0-\u30FF]/.test(c.title)) continue;
+        if (isExcludedByChannel(c, radarCfg)) { excludedSkipped.push(c); continue; }
+        const row = Object.assign({}, c, {
+          vtubers: [t.cn || t.id || "候选"],
+          agency: t.agency || "",
+          is_favorite_channel: isFavoriteByChannel(c, radarCfg),
+        });
+        kept.push(row);
+      }
+      groupsFiltered.push({ target: t, candidates: kept });
     }
-    // Special rules (topics)
+    const candidates = buildFairRadarCandidates(groupsFiltered, { perTargetMax, maxTotal });
+    const seen = new Map(candidates.map((c) => [String(c.id), c]));
+    if (excludedSkipped.length) {
+      showLog("🚫 已跳过避雷频道短切", `共过滤 ${excludedSkipped.length} 条命中避雷频道且 ≤ ${Number(radarCfg.excluded_short_max_sec === undefined ? 180 : radarCfg.excluded_short_max_sec)}s 的候选`);
+    }
+    // 2) Special rules (topics) — scan with concurrency pool too
+    const topicJobs = [];
     for (const sr of (radarCfg.special_rules || [])) {
       if (sr.enabled === false) continue;
-      for (const q of (sr.queries || []).slice(0, 2)) {
-        try {
-          const data = await P.ytRadar({ query: q, max_duration_sec: maxDur, include_shorts: radarCfg.include_shorts !== false, limit: 6 });
-          for (const c of (data.candidates || [])) {
-            if (!c.id || seen.has(c.id)) continue;
-            if (Number(c.views || 0) < Number(sr.min_views || 20000)) continue;
-            const d = Number(c.duration_sec);
-            if (isFinite(d) && d > MAX_DURATION_SEC) continue;
-            const row = Object.assign({}, c, {
-              agency: sr.name || "热门话题",
-              vtubers: [sr.name || "热门话题"],
-              bilibili_id_hits: [],
-              bilibili_source_hits: [],
-            });
-            seen.set(c.id, row);
-            gtaList.push(row);
-            if (gtaList.length >= (Number(sr.max_picks || 3) * 2)) break;
-          }
-        } catch (_) {}
+      for (const q of (sr.queries || []).slice(0, 2)) topicJobs.push({ sr, q });
+    }
+    const topicResults = await mapPool(topicJobs, 3, async (job) => {
+      try {
+        const data = await P.ytRadar({ query: job.q, max_duration_sec: maxDur, include_shorts: includeShorts, limit: 6 });
+        return { sr: job.sr, candidates: data.candidates || [] };
+      } catch (_) { return { sr: job.sr, candidates: [] }; }
+    });
+    for (const res of topicResults) {
+      if (!res || !res.candidates) continue;
+      const sr = res.sr || {};
+      for (const c of res.candidates) {
+        if (!c.id || seen.has(String(c.id))) continue;
+        if (Number(c.views || 0) < Number(sr.min_views || 20000)) continue;
+        const d = Number(c.duration_sec);
+        if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+        if (isExcludedByChannel(c, radarCfg)) continue;
+        const row = Object.assign({}, c, {
+          agency: sr.name || "热门话题",
+          vtubers: [sr.name || "热门话题"],
+          is_favorite_channel: isFavoriteByChannel(c, radarCfg),
+          bilibili_source_hits: [],
+        });
+        seen.set(String(c.id), row);
+        gtaList.push(row);
+        if (gtaList.length >= (Number(sr.max_picks || 3) * 2)) break;
       }
     }
-    // Bilibili recent pool cross-check (by target keyword)
+    // 3) Bilibili recent pool cross-check — cover ALL targets (3 concurrent), no .slice(0, 6)
     const biliRecent = {};
-    for (const t of targets.slice(0, 6)) {
+    let biliBlockedCode = 0;
+    let biliBlockedMsg = "";
+    const biliResults = await mapPool(targets, 3, async (t) => {
       const kw = (t.bili_kw || t.cn || "").trim();
-      if (!kw) continue;
+      if (!kw) return { t, results: [], ok: true };
       try {
         const res = await P.biliSearch(kw, { pageSize: 10, order: "pubdate", cookie });
-        biliRecent[t.cn || kw] = (res.results || []).slice(0, 10).map((r) => ({
-          bvid: r.bvid, url: r.url, title: r.title, author: r.author, duration: r.duration, pubdate: r.pubdate, play: r.play, youtube_ids: [],
-        }));
+        if (res && res.ok === false) {
+          return { t, results: [], ok: false, code: res.code, message: res.message || res.error };
+        }
+        return { t, results: (res.results || []).slice(0, 10), ok: true };
+      } catch (e) { return { t, results: [], ok: false, code: -1, message: e && e.message }; }
+    });
+    for (const br of biliResults) {
+      if (!br || !br.t) continue;
+      if (!br.ok && !biliBlockedCode) {
+        biliBlockedCode = Number(br.code !== undefined ? br.code : -1);
+        biliBlockedMsg = br.message || `B站接口受限 (${biliBlockedCode})`;
+      }
+      const kw = (br.t.bili_kw || br.t.cn || "").trim();
+      if (!kw) continue;
+      biliRecent[br.t.cn || kw] = (br.results || []).map((r) => ({
+        bvid: r.bvid, url: r.url, title: r.title, author: r.author,
+        duration: r.duration, pubdate: r.pubdate, play: r.play, youtube_ids: [],
+      }));
+    }
+    // 4) Cross-check top candidates by ID (concurrent, capped)
+    await mapPool(candidates.slice(0, 12), 3, async (c) => {
+      try {
+        const r = await crossCheckCandidateByIdWithCookie(c, cookie);
+        if (r && r.blocked && !biliBlockedCode) {
+          biliBlockedCode = r.code;
+          biliBlockedMsg = r.message || "";
+        }
       } catch (_) {}
-    }
-    // Cross-check top candidates by ID
-    const candidates = Array.from(seen.values()).slice(0, 35);
-    for (const c of candidates.slice(0, 8)) {
-      try { await crossCheckCandidateByIdWithCookie(c, cookie); } catch (_) {}
-    }
-    // Cross-check pool text hits
+    });
+    // 5) Cross-check pool text hits
     const ownAuthor = (radarCfg.own_bili_author || "").trim().toLowerCase();
     const allPool = [];
     for (const arr of Object.values(biliRecent)) for (const e of arr) allPool.push(e);
+    if (biliBlockedCode && !allPool.length) {
+      for (const c of [...candidates, ...gtaList]) {
+        const hasHits = (c.bilibili_id_hits && c.bilibili_id_hits.length) || (c.bilibili_source_hits && c.bilibili_source_hits.length);
+        if (!hasHits && !c.bili_check_code) {
+          c.bili_check_code = biliBlockedCode;
+          c.bili_check_error = biliBlockedMsg || "B站接口风控拦截，请填写 Cookie";
+        }
+      }
+    }
     for (const c of candidates) {
       for (const e of allPool) {
         const orig = (c.title || "").trim().toLowerCase();
@@ -548,16 +763,23 @@
         if (hit) c.own_hit = hit;
       }
     }
+    // 6) Favorite channels float to the top (stable sort within same favorite tier, keep per-target presence)
+    const favFirst = candidates.slice().sort((a, b) => {
+      const fa = Number(Boolean(a.is_favorite_channel || isFavoriteByChannel(a, radarCfg)));
+      const fb = Number(Boolean(b.is_favorite_channel || isFavoriteByChannel(b, radarCfg)));
+      if (fb !== fa) return fb - fa;
+      return 0;
+    });
     const payload = sanitizeRadarData({
       generated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
-      candidates,
+      candidates: favFirst,
       gta_hot_candidates: gtaList,
       bilibili_recent_by_vtuber: biliRecent,
     });
     state.radar = payload;
     saveRadarToStorage(payload);
     renderRadar();
-    // Optional AI semantic dedup if radar_dedup configured
+    // 7) Optional AI semantic dedup if radar_dedup (or global default) configured
     const slot = S.resolveSlot ? S.resolveSlot(cfg, "radar_dedup") : null;
     if (slot && S.isLLMReady && S.isLLMReady(slot) && candidates.length) {
       try {
@@ -570,12 +792,25 @@
         showLog("⚠️ 语义查重跳过（已保留基础查重结果）", e.message || String(e));
       }
     }
-    showLog("✅ 今日推荐已刷新", `共保留 ${candidates.length} 条候选（全部 ≤ 11 分钟） · B 站熟肉池 ${allPool.length} 条`);
+    const vtuberSet = new Set();
+    for (const c of candidates) for (const v of (c.vtubers || [])) vtuberSet.add(v);
+    const biliMsg = biliBlockedCode && !allPool.length
+      ? `⚠️ B站风控(${biliBlockedCode})未完成查重，请填 Cookie`
+      : `B 站熟肉池 ${allPool.length} 条`;
+    showLog("✅ 今日推荐已刷新", `共保留 ${candidates.length} 条候选（覆盖 ${vtuberSet.size}/${targets.length} 位追踪目标，全部 ≤ 11 分钟） · ${biliMsg}`);
+    return payload;
   }
 
   async function crossCheckCandidateByIdWithCookie(c, cookie) {
     try {
       const res = await P.biliSearch(c.id, { pageSize: 5, cookie });
+      if (res && res.ok === false) {
+        c.bili_check_code = Number(res.code !== undefined ? res.code : -1);
+        c.bili_check_error = res.message || res.error || `B站接口受限 (${c.bili_check_code})`;
+        return { blocked: true, code: c.bili_check_code, message: c.bili_check_error };
+      }
+      delete c.bili_check_code;
+      delete c.bili_check_error;
       const hits = [];
       for (const it of (res.results || [])) {
         hits.push({
@@ -583,8 +818,14 @@
           duration: it.duration, pubdate: it.pubdate, match_type: "bili_search_yt_id",
         });
       }
-      c.bilibili_id_hits = hits;
-    } catch (_) {}
+      // Merge with any existing hits (e.g. pool_orig_title) instead of discarding them
+      const prev = (c.bilibili_id_hits || []).filter((h) => h && h.bvid && h.match_type && h.match_type !== "bili_search_yt_id");
+      const seenBv = new Set(hits.map((h) => h.bvid));
+      c.bilibili_id_hits = hits.concat(prev.filter((h) => !seenBv.has(h.bvid)));
+      return { blocked: false };
+    } catch (e) {
+      return { blocked: false, error: e && e.message };
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1377,6 +1618,7 @@
           });
         }
         renderTargetsPage();
+        scheduleAutoSaveConfig("💾 追踪名单已自动保存", 300);
       };
     });
     const grid2 = $("#trackedGrid");
@@ -1401,9 +1643,9 @@
           }).join("")
         : `<div class="empty-state">尚未添加追踪目标，点击左侧头像卡片即可加入！</div>`;
     }
-    $$(".t-hardsub").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].hardsub_required = cb.checked; }; });
-    $$(".t-kana").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].require_jp_kana = cb.checked; }; });
-    $$(".t-del").forEach((b) => { b.onclick = () => { targets.splice(Number(b.dataset.idx), 1); renderTargetsPage(); }; });
+    $$(".t-hardsub").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].hardsub_required = cb.checked; scheduleAutoSaveConfig("💾 追踪名单已自动保存", 300); }; });
+    $$(".t-kana").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].require_jp_kana = cb.checked; scheduleAutoSaveConfig("💾 追踪名单已自动保存", 300); }; });
+    $$(".t-del").forEach((b) => { b.onclick = () => { targets.splice(Number(b.dataset.idx), 1); renderTargetsPage(); scheduleAutoSaveConfig("💾 追踪名单已自动保存", 300); }; });
   }
 
   // ---------------------------------------------------------------------------
@@ -1434,6 +1676,7 @@
         const arr = b.dataset.kind === "fav" ? state.config.radar.favorite_channels : state.config.radar.excluded_channels;
         arr.splice(Number(b.dataset.idx), 1);
         renderChannelsPage();
+        scheduleAutoSaveConfig("💾 频道偏好已自动保存", 300);
       };
     });
   }
@@ -1530,18 +1773,26 @@
 
   function renderSlotBoxes() {
     const llm = (state.config && state.config.llm) || {};
+    const def = llm.default || {};
+    const curGlobalModel = String(def.model || "").trim();
+    const gwPlaceholder = curGlobalModel
+      ? `模型名（留空跟随全局，当前：${curGlobalModel}）`
+      : "模型名（留空跟随全局）";
     const container = $("#slotsContainer");
     if (!container) return;
     container.innerHTML = SLOT_DEFS.map((sd) => {
       const s = llm[sd.key] || {};
       const isCustom = Boolean(String(s.base_url || "").trim() || String(s.api_key || "").trim());
+      let ph = gwPlaceholder;
+      if (sd.key === "audio_asr" && !curGlobalModel) ph = "模型名（留空跟随全局，或填 whisper-1）";
+      if (sd.key === "audio_asr" && curGlobalModel) ph = `模型名（留空跟随全局，或填 whisper-1；当前：${curGlobalModel}）`;
       return `
         <div class="slot-box" data-slot="${sd.key}">
           <div class="field-label" style="color:var(--gold);margin-top:0"><strong>${sd.title}</strong><span>${sd.desc}</span></div>
           <div class="slot-dual">
             <div class="slot-col ${!isCustom ? "active-col" : "dim-col"}" data-col="gateway">
               <label class="slot-radio"><input type="radio" name="mode_${sd.key}" value="gateway" ${!isCustom ? "checked" : ""} /> 🔌 跟随全局默认</label>
-              <input class="input full slot-gw-model" data-slot="${sd.key}" value="${escapeAttr(s.model || "")}" placeholder="模型名（留空跟随全局）" style="padding:5px 8px;font-size:12px" />
+              <input class="input full slot-gw-model" data-slot="${sd.key}" value="${escapeAttr(s.model || "")}" placeholder="${escapeAttr(ph)}" style="padding:5px 8px;font-size:12px" />
             </div>
             <div class="slot-col ${isCustom ? "active-col" : "dim-col"}" data-col="custom">
               <label class="slot-radio"><input type="radio" name="mode_${sd.key}" value="custom" ${isCustom ? "checked" : ""} /> ✍️ 自定义独立 API</label>
@@ -1590,6 +1841,7 @@
     state.config.llm = llmOut;
     const pb = $("#cfgProxyBase") ? $("#cfgProxyBase").value.trim() : "";
     if (S.setProxyBase) S.setProxyBase(pb);
+    return llmOut;
   }
 
   async function testBiliNav() {
@@ -1725,10 +1977,13 @@
       let slot;
       if (cur.slot === "custom" && cur.custom_base_url && cur.custom_model) {
         slot = { base_url: normalizeCustomUrl(cur.custom_base_url), api_key: cur.custom_api_key || "", model: cur.custom_model, proxy_mode: "proxy" };
-      } else if (cur.slot === "default") {
+      } else if (cur.slot === "custom" || cur.slot === "default") {
         slot = S.resolveSlot(state.config, "default");
       } else {
-        slot = S.resolveSlot(state.config, cur.slot === "custom" ? "default" : cur.slot);
+        let cand = S.resolveSlot(state.config, cur.slot);
+        // If the referenced slot has no independent model, fall back to the global default.
+        if (!cand || !cand.base_url || !cand.model) cand = S.resolveSlot(state.config, "default");
+        slot = cand;
       }
       if (!slot.base_url || !slot.model) throw new Error("请先在「🔌 AI 与 B 站配置」填好对应环节的 API 与模型名");
       let userInput = ($("#ctUserInput") && $("#ctUserInput").value) || "";
@@ -2597,6 +2852,7 @@
       state.config.radar[arrKey].push({ name: q, handle: q.startsWith("@") ? q : "", url: "", avatar: "", subs: "" });
       sel.value = "";
       renderChannelsPage();
+      scheduleAutoSaveConfig("💾 频道偏好已自动保存", 300);
       showLog(`✅ 已加入${label}`, q);
     };
     if ($("#btnAddFavCh")) $("#btnAddFavCh").onclick = () => addChannel("#favChInput", "favorite_channels", "收藏频道");
@@ -2646,6 +2902,35 @@
     });
 
     // Models & Bili config events
+    const pickFreshModelFromList = (models, current) => {
+      const list = (models || []).filter(Boolean);
+      if (!list.length) return current || "";
+      const cur = String(current || "").trim();
+      if (cur && list.includes(cur)) return cur;
+      // Prefer a vision-capable model when picking fallback first item if available, else first.
+      const preferRe = /(gemini[-_ ]?2|gpt-4o|claude-3|qwen.*vl|glm-4v|vision|omni)/i;
+      const preferred = list.find((m) => preferRe.test(m));
+      return preferred || list[0];
+    };
+    const refreshSlotPlaceholders = () => {
+      const model = ($("#cfgDefModel") && $("#cfgDefModel").value.trim()) || "";
+      $$(".slot-gw-model").forEach((inp) => {
+        const slotKey = inp.dataset.slot || "";
+        if (slotKey === "audio_asr") {
+          inp.placeholder = model
+            ? `模型名（留空跟随全局，或填 whisper-1；当前：${model}）`
+            : "模型名（留空跟随全局，或填 whisper-1）";
+        } else {
+          inp.placeholder = model ? `模型名（留空跟随全局，当前：${model}）` : "模型名（留空跟随全局）";
+        }
+      });
+    };
+    const onModelsFieldChange = () => {
+      collectModelsConfig();
+      updateAiConfigLamp();
+      refreshSlotPlaceholders();
+      scheduleAutoSaveConfig("💾 AI 接口配置已自动保存", 300);
+    };
     const doFetchModels = async (baseUrl, apiKey) => {
       if (!baseUrl) { alertModal("请先填写接口地址"); return; }
       const statusEl = $("#modelsStatus");
@@ -2655,14 +2940,24 @@
         const r = await P.fetchModels({ base_url: baseUrl, api_key: apiKey, proxy_mode: mode });
         state.fetchedGatewayModels = r.models || [];
         if ($("#fetchedModelsList")) $("#fetchedModelsList").innerHTML = state.fetchedGatewayModels.map((m) => `<option value="${escapeAttr(m)}"></option>`).join("");
-        const defModel = ($("#cfgDefModel") && $("#cfgDefModel").value.trim()) || state.fetchedGatewayModels[0] || "";
+        const curModel = ($("#cfgDefModel") && $("#cfgDefModel").value.trim()) || "";
+        let defModel = curModel;
+        // If empty, a stale default (e.g. "deepseek-chat"), or not in the fetched list -> switch to suitable first item
+        if (!defModel || !state.fetchedGatewayModels.includes(defModel)) {
+          defModel = pickFreshModelFromList(state.fetchedGatewayModels, "");
+        }
+        if ($("#cfgDefUrl")) $("#cfgDefUrl").value = baseUrl;
+        if ($("#cfgDefKey")) $("#cfgDefKey").value = apiKey;
+        if ($("#cfgProxyMode")) $("#cfgProxyMode").value = mode;
         if ($("#cfgDefModel")) $("#cfgDefModel").value = defModel;
+        collectModelsConfig();
         state.config.llm.default = { base_url: baseUrl, api_key: apiKey, model: defModel, proxy_mode: mode };
-        const statusTxt = `✅ 连接成功 · 已拉到 ${r.count} 个模型`;
+        const statusTxt = `✅ 连接成功 · 已拉到 ${r.count} 个模型${defModel ? ` · 当前默认：${defModel}` : ""}`;
         if (statusEl) statusEl.textContent = statusTxt;
         await persistConfig("🔍 自定义 API 已连接并自动保存");
         renderSlotBoxes();
-        showLog("🔍 已拉取网关模型", `共 ${r.count} 个模型`);
+        updateAiConfigLamp();
+        showLog("🔍 已拉取网关模型", `共 ${r.count} 个模型${defModel ? `，默认模型已选：${defModel}` : ""}`);
       } catch (e) {
         if (statusEl) statusEl.textContent = `❌ ${e.message || e}`;
         showLog("❌ 连接失败", e.message || String(e));
@@ -2681,6 +2976,39 @@
       renderModelsPage();
     };
     if ($("#btnSaveModels")) $("#btnSaveModels").onclick = () => saveModels("💾 AI 与 B 站配置已保存");
+    // Real-time binding: global inputs + all slot controls (input + change)
+    const modelsPage = $("#page-models");
+    if (modelsPage) {
+      ["input", "change"].forEach((evt) => {
+        modelsPage.addEventListener(evt, (e) => {
+          const t = e.target;
+          if (!t) return;
+          if (t.id === "cfgBiliCookie" || t.id === "cfgProxyBase" || t.id === "cfgDefUrl" || t.id === "cfgDefKey" || t.id === "cfgDefModel" || t.id === "cfgProxyMode") {
+            if (t.id === "cfgDefUrl" || t.id === "cfgDefKey" || t.id === "cfgDefModel" || t.id === "cfgProxyMode") onModelsFieldChange();
+            else if (t.id === "cfgProxyBase" && S.setProxyBase) S.setProxyBase(t.value.trim());
+            return;
+          }
+          if (t.closest && t.closest("#slotsContainer")) {
+            onModelsFieldChange();
+            return;
+          }
+        });
+      });
+    }
+    // Also bind direct events on global fields (covers when event bubbles are stopped / synthetic dispatch)
+    ["#cfgDefUrl", "#cfgDefKey", "#cfgDefModel"].forEach((sel) => {
+      const el = $(sel);
+      if (!el) return;
+      el.addEventListener("input", onModelsFieldChange);
+      el.addEventListener("change", onModelsFieldChange);
+    });
+    if ($("#cfgDefUrl")) {
+      const origBlur = $("#cfgDefUrl").onblur;
+      $("#cfgDefUrl").onblur = () => {
+        try { if (origBlur) origBlur(); } catch (_) {}
+        onModelsFieldChange();
+      };
+    }
 
     // Bilibili cookie card
     if ($("#btnToggleBiliCookie")) $("#btnToggleBiliCookie").onclick = () => {
@@ -2761,12 +3089,22 @@
   global.vcsSwitchPage = switchPage;
   global.vcsShowToast = showToast;
   global.vcsIsAiConfigured = isAiConfigured;
+  global.vcsBuildFairRadarCandidates = buildFairRadarCandidates;
+  global.vcsMapPool = mapPool;
+  global.vcsIsExcludedByChannel = isExcludedByChannel;
+  global.vcsIsFavoriteByChannel = isFavoriteByChannel;
+  global.vcsChannelMatches = channelMatches;
+  global.vcsRunRadarScan = runRadarScan;
 
   const App = {
     MAX_DURATION_SEC,
     isDurationAllowed,
     validateVideoDuration,
     sanitizeRadarData,
+    buildFairRadarCandidates,
+    mapPool,
+    isExcludedByChannel,
+    isFavoriteByChannel,
     renderRadar,
     init,
   };

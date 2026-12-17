@@ -1566,12 +1566,12 @@
   "vision_ocr": {
     "base_url": "",
     "api_key": "",
-    "model": "deepseek-v4.1-flash"
+    "model": ""
   },
   "audio_asr": {
     "base_url": "",
     "api_key": "",
-    "model": "whisper-1"
+    "model": ""
   },
   "translate": {
     "base_url": "",
@@ -1606,12 +1606,12 @@
     "vision_ocr": {
       "base_url": "",
       "api_key": "",
-      "model": "deepseek-v4.1-flash"
+      "model": ""
     },
     "audio_asr": {
       "base_url": "",
       "api_key": "",
-      "model": "whisper-1"
+      "model": ""
     },
     "translate": {
       "base_url": "",

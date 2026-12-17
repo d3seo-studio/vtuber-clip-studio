@@ -73,10 +73,63 @@ function parseIsoDuration(iso) {
   return Math.round(d * 86400 + h * 3600 + mi * 60 + s);
 }
 
+// Unified duration parser: H:MM:SS / MM:SS / ISO-8601 (PT...)
+export function parseDurationText(txt) {
+  if (txt === null || txt === undefined) return 0;
+  if (typeof txt === "number") return isFinite(txt) && txt > 0 ? Math.round(txt) : 0;
+  const s = String(txt).trim();
+  if (!s) return 0;
+  // 1) ISO-8601: PT1H2M3S / PT45S / PT3M45S
+  if (/^P/i.test(s)) {
+    const iso = parseIsoDuration(s);
+    if (iso > 0) return iso;
+  }
+  // Find clock-like H:MM:SS or MM:SS inside text (tolerate surrounding whitespace/labels)
+  const mm = s.match(/(?:^|\s)(\d{1,3}):(\d{2}):(\d{2})(?:\s|$)/);
+  if (mm) return Number(mm[1]) * 3600 + Number(mm[2]) * 60 + Number(mm[3]);
+  const ms = s.match(/(?:^|\s)(\d{1,3}):(\d{2})(?:\s|$)/);
+  if (ms) return Number(ms[1]) * 60 + Number(ms[2]);
+  // Plain seconds like "45" or "45.5s"/"45秒"
+  const plain = s.match(/^(\d+(?:\.\d+)?)\s*(?:s|sec|秒)?$/i);
+  if (plain) return Math.max(0, Math.round(Number(plain[1])));
+  return 0;
+}
+
+// Unified view-count parser: supports 万/萬 (×10000), 亿/億 (×100000000), K/M/B,
+// Japanese/Chinese formats like "3,524回視聴", "1.2万回視聴", "1.5万回視聴 · 42 分前".
+export function parseViewCount(txt) {
+  if (txt === null || txt === undefined) return 0;
+  const s = String(txt).replace(/\u00a0/g, " ");
+  if (!s.trim()) return 0;
+  // Prefer number attached to a view-count marker when present
+  const mk = s.match(/([\d.,]+)\s*(万|萬|亿|億|[KMB])?\s*(?:回視聴|次观看|次觀看|view|views|播放|观看|視聴)/i);
+  const raw = mk ? mk : s.match(/([\d.,]+)\s*(万|萬|亿|億|[KMB])?/i);
+  if (!raw) return 0;
+  let numStr = raw[1];
+  // Remove thousands separators / trailing dots
+  if (numStr.includes(",") && numStr.includes(".")) numStr = numStr.replace(/,/g, "");
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(numStr)) numStr = numStr.replace(/,/g, "");
+  else if (numStr.includes(",")) numStr = numStr.replace(/,/g, "");
+  let n = parseFloat(numStr);
+  if (!isFinite(n)) return 0;
+  const suf = String(raw[2] || "");
+  if (suf === "万" || suf === "萬") n *= 10000;
+  else if (suf === "亿" || suf === "億") n *= 100000000;
+  else {
+    const u = suf.toUpperCase();
+    if (u === "K") n *= 1000;
+    else if (u === "M") n *= 1000000;
+    else if (u === "B") n *= 1000000000;
+  }
+  return Math.round(n) || 0;
+}
+
 function fmtDuration(sec) {
   const n = Math.max(0, Math.round(Number(sec) || 0));
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
 }
+
+export { fmtDuration };
 
 function textOfRuns(obj) {
   if (!obj) return "";
@@ -113,20 +166,148 @@ function extractLockupCandidates(data) {
       const parts = md.metadata.metadataRows[1].metadataParts || [];
       for (const p of parts) {
         const t = p && p.text ? String(p.text.content || "") : "";
-        if (/view/i.test(t)) {
-          const mm = t.match(/([\d.,]+)\s*([KMB])?/i);
-          if (mm) {
-            let n = parseFloat(mm[1].replace(/,/g, ""));
-            const suf = (mm[2] || "").toUpperCase();
-            if (suf === "K") n *= 1e3; else if (suf === "M") n *= 1e6; else if (suf === "B") n *= 1e9;
-            views = Math.round(n);
-          }
-        } else if (/ago/i.test(t)) {
+        if (/view|回視聴|次观看|播放/i.test(t)) {
+          views = parseViewCount(t);
+        } else if (/ago/i.test(t) || /前/.test(t)) {
           published = t;
         }
       }
     }
     out.push({ id: vid, title, channel, views, published });
+  }
+  return out;
+}
+
+// Extract Shorts from the modern shelf renderer: shortsLockupViewModel
+// Real shape (2026 YouTube):
+// {
+//   entityId: "shorts-shelf-item-<11id>",
+//   accessibilityText: "<title>, <views like 1.5万回視聴>, <time> - ショート動画を再生",
+//   overlayMetadata: {
+//     primaryText: { content: "<real title>" },
+//     secondRow: { metadataParts: [{ text: { content: "1.5万回視聴 · 42 分前" } }] }
+//   },
+//   onTap: { innertubeCommand: { reelWatchEndpoint: { videoId }, commandMetadata: { webCommandMetadata: { url: "/shorts/<id>" } } } }
+// }
+function extractShortsId(sh) {
+  if (!sh || typeof sh !== "object") return "";
+  const cand = [];
+  const tap = sh.onTap && sh.onTap.innertubeCommand;
+  if (tap) {
+    if (tap.reelWatchEndpoint && tap.reelWatchEndpoint.videoId) cand.push(tap.reelWatchEndpoint.videoId);
+    if (tap.watchEndpoint && tap.watchEndpoint.videoId) cand.push(tap.watchEndpoint.videoId);
+    const url = tap.commandMetadata && tap.commandMetadata.webCommandMetadata && tap.commandMetadata.webCommandMetadata.url;
+    if (url) {
+      const m = String(url).match(/\/shorts\/([A-Za-z0-9_-]{11})/);
+      if (m) cand.push(m[1]);
+    }
+  }
+  if (sh.videoId) cand.push(sh.videoId);
+  if (sh.contentId) cand.push(sh.contentId);
+  if (sh.entityId) {
+    const s = String(sh.entityId);
+    const m = s.match(/shorts-shelf-item-([A-Za-z0-9_-]{11})/);
+    if (m) cand.push(m[1]);
+    else if (YT_ID_RE.test(s)) cand.push(s);
+  }
+  for (const c of cand) if (YT_ID_RE.test(String(c || ""))) return String(c);
+  return "";
+}
+
+// Strip trailing ", <views>, <time> - ..." from accessibilityText to recover the title
+function shortsTitleFromA11y(a11y) {
+  const s = String(a11y || "").trim();
+  if (!s) return "";
+  const cut = s.indexOf(", ");
+  if (cut > 0) {
+    const head = s.slice(0, cut).trim(); // title is everything before ", <views>"
+    const rest = s.slice(cut + 2);
+    if (/回視聴|次观看|views?|播放|\d/.test(rest)) return head;
+  }
+  return s.replace(/\s*-\s*ショート動画を再生\s*$/, "").replace(/\s*-\s*Shorts\s*$/i, "").trim();
+}
+
+function extractViewsFromA11y(a11y) {
+  const s = String(a11y || "");
+  const m = s.match(/([\d.,]+\s*(?:万|萬|亿|億|[KMB])?)\s*(?:回視聴|次观看|views?|播放)/i);
+  if (!m) return 0;
+  return parseViewCount(m[0]);
+}
+
+function extractShortsLockupCandidates(data) {
+  const out = [];
+  if (!data || typeof data !== "object") return out;
+  let items = [];
+  if (Array.isArray(data.shortsLockupViewModel)) items = data.shortsLockupViewModel;
+  else if (data.shortsLockupViewModel && typeof data.shortsLockupViewModel === "object") items = [data.shortsLockupViewModel];
+  for (const sh of items) {
+    const vid = extractShortsId(sh);
+    if (!vid) continue;
+    const om = sh.overlayMetadata || {};
+    let title = "";
+    if (om.primaryText && om.primaryText.content) title = String(om.primaryText.content);
+    else if (sh.headline && sh.headline.content) title = String(sh.headline.content);
+    else if (sh.headline && sh.headline.simpleText) title = String(sh.headline.simpleText);
+    else if (sh.title && sh.title.content) title = String(sh.title.content);
+    else if (sh.title && sh.title.simpleText) title = String(sh.title.simpleText);
+    if (!title) title = shortsTitleFromA11y(sh.accessibilityText);
+    title = title.trim();
+    let views = 0;
+    let published = "";
+    const secondRow = om.secondRow || om.secondaryText || {};
+    const TIME_PART_RE = /(\d+\s*(?:秒前|分前|時間前|日前|週間前|か月前|年前|seconds? ago|minutes? ago|hours? ago|days? ago|weeks? ago|months? ago|years? ago))/i;
+    const parts = Array.isArray(secondRow.metadataParts) ? secondRow.metadataParts : [];
+    for (const p of parts) {
+      const t = String((p && p.text && (p.text.content || p.text.simpleText)) || "");
+      if (!t) continue;
+      if (!views) views = parseViewCount(t);
+      const tm = t.match(TIME_PART_RE);
+      if (tm) published = tm[1].trim();
+    }
+    const secText = secondRow.content || secondRow.simpleText || "";
+    if (typeof secText === "string" && secText) {
+      if (!views) views = parseViewCount(secText);
+      if (!published) {
+        const tm = secText.match(TIME_PART_RE);
+        if (tm) published = tm[1].trim();
+      }
+    }
+    if (!views) views = parseViewCount(sh.viewCountText && (sh.viewCountText.simpleText || sh.viewCountText.content));
+    if (!views) views = parseViewCount(sh.shortViewCountText && (sh.shortViewCountText.simpleText || sh.shortViewCountText.content));
+    if (!views) views = extractViewsFromA11y(sh.accessibilityText);
+    if (!published) {
+      const tm = String(sh.accessibilityText || "").match(TIME_PART_RE);
+      if (tm) published = tm[1].trim();
+    }
+    let duration = 0;
+    // Do NOT fabricate 30s. Only use real duration if the renderer supplies one.
+    const dm = sh.lengthText || sh.durationText;
+    if (dm) duration = parseDurationText((dm.simpleText !== undefined ? dm.simpleText : dm.content) || dm);
+    if (!duration) duration = parseDurationText(sh.accessibilityText && /(\d{1,3}:\d{2})/.test(sh.accessibilityText) ? sh.accessibilityText : "");
+    out.push({ id: vid, title, channel: sh.channel || sh.ownerText ? (textOfRuns(sh.ownerText) || "") : "", views, published, duration_sec: duration, is_short: true });
+  }
+  return out;
+}
+
+function extractReelItemCandidates(data) {
+  const out = [];
+  if (!data || typeof data !== "object") return out;
+  let items = [];
+  if (Array.isArray(data.reelItemRenderer)) items = data.reelItemRenderer;
+  else if (data.reelItemRenderer && typeof data.reelItemRenderer === "object") items = [data.reelItemRenderer];
+  for (const r of items) {
+    const vid = (r && (r.videoId || extractShortsId(r))) || "";
+    if (!YT_ID_RE.test(String(vid))) continue;
+    const title = textOfRuns(r.headline) || (r.headline && r.headline.simpleText) || (r.title && (r.title.simpleText || r.title.content)) || "";
+    let views = 0;
+    if (r.viewCountText) views = parseViewCount(textOfRuns(r.viewCountText) || r.viewCountText.simpleText || r.viewCountText.content);
+    if (!views && r.shortViewCountText) views = parseViewCount(textOfRuns(r.shortViewCountText) || r.shortViewCountText.simpleText || r.shortViewCountText.content);
+    if (!views && r.navigationEndpoint && r.navigationEndpoint.reelWatchEndpoint) {
+      // nothing
+    }
+    let duration = parseDurationText(textOfRuns(r.lengthText) || (r.lengthText && r.lengthText.simpleText) || "");
+    const channel = textOfRuns(r.ownerText) || textOfRuns(r.shortBylineText) || "";
+    out.push({ id: vid, title, channel, views, published: "", duration_sec: duration, is_short: true });
   }
   return out;
 }
@@ -159,16 +340,10 @@ function extractVideoRenderers(data) {
     const channel = textOfRuns(vr.ownerText) || textOfRuns(vr.longBylineText) || (vr.shortBylineText && textOfRuns(vr.shortBylineText)) || "";
     let views = 0;
     const viewTxt = textOfRuns(vr.viewCountText) || textOfRuns(vr.shortViewCountText);
-    const vm = String(viewTxt).match(/([\d.,]+)\s*([KMB])?/i);
-    if (vm) {
-      let n = parseFloat(vm[1].replace(/,/g, ""));
-      const suf = (vm[2] || "").toUpperCase();
-      if (suf === "K") n *= 1e3; else if (suf === "M") n *= 1e6; else if (suf === "B") n *= 1e9;
-      views = Math.round(n);
-    }
+    views = parseViewCount(viewTxt);
     const published = textOfRuns(vr.publishedTimeText) || "";
-    let duration = parseIsoDuration(vr.lengthText && vr.lengthText.simpleText ? vr.lengthText.simpleText : "");
-    if (!duration) duration = parseIsoDuration(textOfRuns(vr.lengthText));
+    let duration = parseDurationText(vr.lengthText && vr.lengthText.simpleText ? vr.lengthText.simpleText : "");
+    if (!duration) duration = parseDurationText(textOfRuns(vr.lengthText));
     out.push({ id: vid, title, channel, views, published, duration_sec: duration });
   }
   return out;
@@ -176,9 +351,13 @@ function extractVideoRenderers(data) {
 
 export function extractCandidatesFromYtInitialData(initialData) {
   const byId = new Map();
-  const searchResults = [];
-  const lockupResults = [];
-  const videoResults = [];
+
+  function ensureRec(vid) {
+    if (!byId.has(vid)) {
+      byId.set(vid, { id: vid, title: "", channel: "", views: 0, published: "", duration_sec: 0, is_short: false });
+    }
+    return byId.get(vid);
+  }
 
   // Extract structured objects via JSON text (robust to ytInitialData shape changes),
   // matching the lightweight approach used by pure-fetch parsers.
@@ -210,19 +389,18 @@ export function extractCandidatesFromYtInitialData(initialData) {
       const ml = obj.match(/"lengthText"\s*:\s*\{[^}]*?"simpleText"\s*:\s*"(\d+):(\d{2})(?::(\d{2}))?"/);
       let dur = 0;
       if (ml) dur = ml[3] ? Number(ml[1]) * 3600 + Number(ml[2]) * 60 + Number(ml[3]) : Number(ml[1]) * 60 + Number(ml[2]);
-      if (!byId.has(vid)) byId.set(vid, { id: vid, duration_sec: dur });
-      else if (!byId.get(vid).duration_sec) byId.get(vid).duration_sec = dur;
+      const rec = ensureRec(vid);
+      if (!rec.duration_sec && dur) rec.duration_sec = dur;
     }
   } catch (_) {}
 
   // Lockup view model (new YouTube layout)
   for (const lk of extractLockupCandidates(initialData)) {
-    if (!byId.has(lk.id)) byId.set(lk.id, { id: lk.id, duration_sec: 0 });
-    const rec = byId.get(lk.id);
-    rec.title = lk.title || rec.title;
-    rec.channel = lk.channel || rec.channel;
-    rec.views = lk.views || rec.views || 0;
-    rec.published = lk.published || rec.published || "";
+    const rec = ensureRec(lk.id);
+    if (lk.title) rec.title = lk.title;
+    if (lk.channel) rec.channel = lk.channel;
+    if (lk.views) rec.views = lk.views;
+    if (lk.published) rec.published = lk.published;
   }
   // Thumbnail duration overlays are flattened in the JSON when lockups are used
   try {
@@ -232,19 +410,29 @@ export function extractCandidatesFromYtInitialData(initialData) {
     while ((m = reOv.exec(raw)) !== null) {
       const vid = m[1];
       const dur = Number(m[2]) * 60 + Number(m[3]);
-      if (!byId.has(vid)) byId.set(vid, { id: vid, duration_sec: dur });
-      else if (!byId.get(vid).duration_sec) byId.get(vid).duration_sec = dur;
+      const rec = ensureRec(vid);
+      if (!rec.duration_sec) rec.duration_sec = dur;
     }
-    // Fallback: standard videoRenderer titles/channels/views
+    // Fallback: standard videoRenderer IDs
     const reVr2 = /"videoRenderer"\s*:\s*\{[\s\S]*?"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g;
     while ((m = reVr2.exec(raw)) !== null) {
-      if (!byId.has(m[1])) byId.set(m[1], { id: m[1], duration_sec: 0 });
+      ensureRec(m[1]);
     }
   } catch (_) {}
 
-  // Extract detailed fields by walking the object tree for videoRenderer / lockupViewModel
+  function addRec(vid, fields) {
+    const rec = ensureRec(vid);
+    for (const k of Object.keys(fields)) {
+      if (fields[k] !== undefined && fields[k] !== null && fields[k] !== "" && fields[k] !== 0 && fields[k] !== false) rec[k] = fields[k];
+      else if (rec[k] === undefined) rec[k] = fields[k] || "";
+    }
+    if (!rec.duration_sec && fields.duration_sec) rec.duration_sec = fields.duration_sec;
+    if (fields.is_short) rec.is_short = true;
+  }
+
+  // Extract detailed fields by walking the object tree for videoRenderer / lockupViewModel / shortsLockupViewModel / reelItemRenderer
   function walk(node, depth) {
-    if (!node || typeof node !== "object" || depth > 14) return;
+    if (!node || typeof node !== "object" || depth > 16) return;
     if (Array.isArray(node)) { for (const x of node) walk(x, depth + 1); return; }
     if (node.videoRenderer && typeof node.videoRenderer === "object") {
       const vr = node.videoRenderer;
@@ -255,7 +443,7 @@ export function extractCandidatesFromYtInitialData(initialData) {
           channel: textOfRuns(vr.ownerText) || textOfRuns(vr.longBylineText) || (vr.shortBylineText && textOfRuns(vr.shortBylineText)) || "",
           views: parseViewCount(textOfRuns(vr.viewCountText) || textOfRuns(vr.shortViewCountText)),
           published: textOfRuns(vr.publishedTimeText) || "",
-          duration_sec: parseIsoDuration((vr.lengthText && vr.lengthText.simpleText) || textOfRuns(vr.lengthText)),
+          duration_sec: parseDurationText((vr.lengthText && vr.lengthText.simpleText) || textOfRuns(vr.lengthText)),
         });
       }
     }
@@ -264,44 +452,53 @@ export function extractCandidatesFromYtInitialData(initialData) {
         addRec(lk.id, { title: lk.title, channel: lk.channel, views: lk.views, published: lk.published });
       }
     }
-    if (node.thumbnailOverlayViewModel && typeof node.thumbnailOverlayViewModel === "object") {
-      const durs = extractThumbnailOverlays({ thumbnailOverlayViewModel: node.thumbnailOverlayViewModel });
-      // handled by regex pass above
+    if (node.shortsLockupViewModel && typeof node.shortsLockupViewModel === "object") {
+      for (const sh of extractShortsLockupCandidates({ shortsLockupViewModel: node.shortsLockupViewModel })) {
+        addRec(sh.id, {
+          title: sh.title,
+          channel: sh.channel,
+          views: sh.views,
+          published: sh.published,
+          duration_sec: sh.duration_sec,
+          is_short: true,
+        });
+      }
+    }
+    if (node.reelItemRenderer && typeof node.reelItemRenderer === "object") {
+      for (const rl of extractReelItemCandidates({ reelItemRenderer: node.reelItemRenderer })) {
+        addRec(rl.id, {
+          title: rl.title,
+          channel: rl.channel,
+          views: rl.views,
+          published: rl.published,
+          duration_sec: rl.duration_sec,
+          is_short: true,
+        });
+      }
     }
     for (const k of Object.keys(node)) walk(node[k], depth + 1);
   }
-  function addRec(vid, fields) {
-    if (!byId.has(vid)) byId.set(vid, { id: vid, duration_sec: 0 });
-    const rec = byId.get(vid);
-    for (const k of Object.keys(fields)) {
-      if (fields[k] !== undefined && fields[k] !== null && fields[k] !== "" && fields[k] !== 0) rec[k] = fields[k];
-      else if (rec[k] === undefined) rec[k] = fields[k] || "";
-    }
-    if (!rec.duration_sec && fields.duration_sec) rec.duration_sec = fields.duration_sec;
-  }
-  function parseViewCount(txt) {
-    const m = String(txt || "").match(/([\d.,]+)\s*([KMB])?/i);
-    if (!m) return 0;
-    let n = parseFloat(m[1].replace(/,/g, ""));
-    const suf = (m[2] || "").toUpperCase();
-    if (suf === "K") n *= 1e3; else if (suf === "M") n *= 1e6; else if (suf === "B") n *= 1e9;
-    return Math.round(n) || 0;
-  }
   walk(initialData, 0);
 
-  // Also scan raw JSON for shorts shelf IDs
+  // Raw JSON fallback for shorts shelf item IDs (entityId: shorts-shelf-item-<id>) and reelItemRenderer
   try {
     const raw = JSON.stringify(initialData || {});
-    const reSh = /"reelItemRenderer"\s*:\s*\{[\s\S]*?"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g;
+    const reEnt = /"entityId"\s*:\s*"shorts-shelf-item-([A-Za-z0-9_-]{11})"/g;
     let m;
+    while ((m = reEnt.exec(raw)) !== null) {
+      const rec = ensureRec(m[1]);
+      rec.is_short = true;
+    }
+    const reSh = /"reelItemRenderer"\s*:\s*\{[\s\S]*?"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g;
     while ((m = reSh.exec(raw)) !== null) {
-      if (!byId.has(m[1])) byId.set(m[1], { id: m[1], duration_sec: 0, is_short: true });
-      else byId.get(m[1]).is_short = true;
+      const rec = ensureRec(m[1]);
+      rec.is_short = true;
     }
   } catch (_) {}
 
   // Blank entries always fail; duration_sec counts must be positive and <= 660.
-  // Unknown duration (0) is allowed so Shorts with no explicit lengthText still pass.
+  // Unknown duration (0) is allowed so Shorts with no explicit lengthText still pass
+  // (Shorts are naturally <= 180s <= 660s). We never fabricate a fake 30s.
   const list = [];
   for (const rec of byId.values()) {
     if (!rec.id) continue;
@@ -309,6 +506,7 @@ export function extractCandidatesFromYtInitialData(initialData) {
     if (rec.channel === undefined) rec.channel = "";
     rec.views = Number(rec.views) || 0;
     rec.duration_sec = Number(rec.duration_sec) || 0;
+    rec.is_short = Boolean(rec.is_short);
     list.push(rec);
   }
   return list;
@@ -621,6 +819,80 @@ export function normalizeRadarQuery(query, opts = {}) {
   return { q, maxDur, includeShorts, limit };
 }
 
+export function buildCandidateRow(vid, c, opts = {}) {
+  const dur = Math.max(0, Math.round(Number((c && c.duration_sec) || 0)));
+  const isShort = Boolean(c && c.is_short) || opts.forceShort === true;
+  const title = sanitizeText((c && c.title) || "");
+  return {
+    id: vid,
+    url: `https://www.youtube.com/watch?v=${vid}`,
+    title,
+    channel: (c && c.channel) || "",
+    views: Number((c && c.views) || 0),
+    duration_sec: dur,
+    duration_str: fmtDuration(dur),
+    is_short: isShort,
+    // Shorts are naturally <= 180s <= 660s; unknown duration (0) on Shorts is allowed.
+    // Known explicit durations still obey the hard <= 660s lock.
+    within_11min: isShort ? (dur === 0 || dur <= MAX_DURATION_SEC) : (dur > 0 && dur <= MAX_DURATION_SEC),
+    frame_urls: [1, 2, 3].map((i) => `https://i.ytimg.com/vi/${vid}/${i}.jpg`),
+    bilibili_id_hits: [],
+    bilibili_source_hits: [],
+  };
+}
+
+// Fill in real metadata for Shorts found only via raw /shorts/<id> regex fallback:
+// fetch /shorts/<id> page (fallback to /watch?v=<id>) and extract og:title, views, duration.
+export async function enrichShortCandidate(sid, fetchImpl = fetch) {
+  const headers = { "User-Agent": UA, "Accept-Language": "ja,en;q=0.9" };
+  const tryFetchText = async (u) => {
+    try {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const tId = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 8000) : null;
+      const r = await fetchImpl(u, { headers, signal: ctrl ? ctrl.signal : undefined });
+      const txt = await r.text();
+      if (tId) clearTimeout(tId);
+      return r.ok ? txt : "";
+    } catch (_) { return ""; }
+  };
+  let html = await tryFetchText(`${YT_BASE}/shorts/${sid}`);
+  let title = "";
+  let views = 0;
+  let dur = 0;
+  const parseMeta = (h) => {
+    if (!h) return;
+    if (!title) {
+      const og = h.match(/<meta property="og:title" content="([^"]+)"/);
+      if (og) title = sanitizeText(og[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
+    }
+    if (!views || !dur) {
+      const pr = extractInitialPlayerResponse(h);
+      const vd = pr && pr.videoDetails ? pr.videoDetails : {};
+      if (!dur && vd.lengthSeconds) dur = Math.round(Number(vd.lengthSeconds) || 0);
+      if (!views && vd.viewCount) views = Number(vd.viewCount) || 0;
+      if (!title && vd.title) title = sanitizeText(vd.title);
+    }
+    if (!views) {
+      const vc = h.match(/"viewCount"\s*:\s*\{[^}]*?"simpleText"\s*:\s*"([^"]+)"/);
+      if (vc) views = parseViewCount(vc[1]);
+    }
+    if (!dur) {
+      const dm = h.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
+      if (dm) dur = Number(dm[1]) || 0;
+    }
+  };
+  parseMeta(html);
+  if (!title || !views || !dur) {
+    const html2 = await tryFetchText(`${YT_BASE}/watch?v=${sid}`);
+    if (html2) { parseMeta(html2); if (!html) html = html2; }
+  }
+  if (!title) {
+    const mr = html.match(/<title>([^<]*)<\/title>/);
+    if (mr) title = sanitizeText(mr[1].replace(/\s*-\s*YouTube\s*$/i, "").trim());
+  }
+  return { id: sid, title, channel: "", views, duration_sec: dur, is_short: true };
+}
+
 export async function buildYtRadar(query, opts = {}) {
   const { q, maxDur, includeShorts, limit } = normalizeRadarQuery(query, opts);
   if (!q) return { ok: true, query: "", candidates: [], total: 0, max_duration_sec: MAX_DURATION_SEC };
@@ -633,26 +905,10 @@ export async function buildYtRadar(query, opts = {}) {
   let candidates = [];
   if (initial) {
     const list = extractCandidatesFromYtInitialData(initial);
-    candidates = list.map((c) => {
-      const dur = Math.round(Number(c.duration_sec || 0));
-      const vid = c.id;
-      return {
-        id: vid,
-        url: `https://www.youtube.com/watch?v=${vid}`,
-        title: sanitizeText(c.title || ""),
-        channel: c.channel || "",
-        views: Number(c.views || 0),
-        duration_sec: dur,
-        duration_str: fmtDuration(dur),
-        is_short: Boolean(c.is_short) || dur <= 60,
-        within_11min: dur > 0 && dur <= MAX_DURATION_SEC,
-        frame_urls: [1, 2, 3].map((i) => `https://i.ytimg.com/vi/${vid}/${i}.jpg`),
-        bilibili_id_hits: [],
-        bilibili_source_hits: [],
-      };
-    });
+    candidates = list.map((c) => buildCandidateRow(c.id, c));
   }
-  // Shorts fallback: scan raw html for /shorts/<id>
+  // Shorts fallback: scan raw html for /shorts/<id> entries not already parsed from ytInitialData
+  const bareShorts = [];
   if (includeShorts) {
     const seen = new Set(candidates.map((c) => c.id));
     const shortsRe = /\/shorts\/([A-Za-z0-9_-]{11})/g;
@@ -661,23 +917,31 @@ export async function buildYtRadar(query, opts = {}) {
       const sid = m[1];
       if (seen.has(sid)) continue;
       seen.add(sid);
-      candidates.push({
-        id: sid,
-        url: `https://www.youtube.com/shorts/${sid}`,
-        title: "",
-        channel: "",
-        views: 0,
-        duration_sec: 30,
-        duration_str: "0:30",
-        is_short: true,
-        within_11min: true,
-        frame_urls: [1, 2, 3].map((i) => `https://i.ytimg.com/vi/${sid}/${i}.jpg`),
-        bilibili_id_hits: [],
-        bilibili_source_hits: [],
-      });
+      const row = buildCandidateRow(sid, { title: "", duration_sec: 0, views: 0 }, { forceShort: true });
+      row.url = `https://www.youtube.com/shorts/${sid}`;
+      candidates.push(row);
+      if (!row.title) bareShorts.push(row);
     }
   }
-  // Hard duration lock: server MUST filter duration_sec > 660
+  // Try to enrich the first 6 title-less fallback Shorts concurrently (failures are silently tolerated)
+  if (bareShorts.length) {
+    const batch = bareShorts.slice(0, 6);
+    const enriched = await Promise.all(batch.map(async (row) => {
+      try {
+        const info = await enrichShortCandidate(row.id);
+        if (info && info.title) row.title = info.title;
+        if (info && info.views) row.views = info.views;
+        if (info && info.duration_sec) {
+          row.duration_sec = info.duration_sec;
+          row.duration_str = fmtDuration(info.duration_sec);
+        }
+        row.within_11min = row.duration_sec === 0 || row.duration_sec <= MAX_DURATION_SEC;
+      } catch (_) {}
+      return row;
+    }));
+    void enriched;
+  }
+  // Hard duration lock: server MUST filter duration_sec > 660 (Shorts with duration 0 are kept)
   const filtered = filterCandidatesByDuration(candidates, maxDur);
   filtered.sort((a, b) => (Number(b.within_11min) - Number(a.within_11min)) || (b.views - a.views));
   return {

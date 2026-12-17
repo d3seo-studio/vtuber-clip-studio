@@ -1784,6 +1784,18 @@
     setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (_) {} }, 500);
   }
 
+
+  function ensureAvailableFont(subCfg) {
+    try {
+      const name = subCfg.font_name || "Noto Sans SC Black";
+      if (document.fonts && !document.fonts.check(`700 20px "${name}"`)) {
+        subCfg.font_name = "Microsoft YaHei";
+        showLog("⚠️ 字体未安装，已自动改用微软雅黑", `${name} 未检测到，压制字体改用 Microsoft YaHei，避免被随机顶替`);
+      }
+    } catch (_) {}
+    return subCfg;
+  }
+
   function exportAss() {
     if (!state.currentSubs.length) { alertModal("暂无可导出的字幕，请先提取/翻译或手动添加字幕"); return; }
     const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
@@ -1794,7 +1806,7 @@
     const title = (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio";
     const vid = $("#videoPlayer");
     if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
-    const content = A.buildAssContent(state.currentSubs, subCfg, title);
+    const content = A.buildAssContent(state.currentSubs, ensureAvailableFont(subCfg), title);
     const base = (state.currentPid || "subtitles").replace(/[^\w.-]+/g, "_");
     downloadTextFile(`${base}.ass`, "\ufeff" + content, "text/plain;charset=utf-8");
     showLog("⬇️ 已导出 .ass 字幕", `${base}.ass · 共 ${state.currentSubs.length} 条`);
@@ -3002,7 +3014,7 @@
         const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
         const vid = $("#videoPlayer");
         if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
-        const content = A.buildAssContent(state.currentSubs, subCfg, (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio");
+        const content = A.buildAssContent(state.currentSubs, ensureAvailableFont(subCfg), (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio");
         compressAssFile = new File(["\ufeff" + content], ((state.currentPid || "subtitles") + ".ass"), { type: "text/plain" });
         if ($("#compressAssName")) $("#compressAssName").textContent = `✅ 已自动生成字幕（${state.currentSubs.length} 条）`;
       }

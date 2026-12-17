@@ -112,6 +112,9 @@ def set_download_dir(raw_dir: str) -> tuple[bool, Path | None, str]:
 
 
 def ytdlp_cmd():
+    if getattr(sys, "frozen", False):
+        # Packaged .exe: yt-dlp is bundled inside, re-invoke self in yt-dlp mode.
+        return [sys.executable, "--run-yt-dlp"]
     if shutil.which("yt-dlp"):
         return ["yt-dlp"]
     return [sys.executable, "-m", "yt_dlp"]
@@ -418,6 +421,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--run-yt-dlp":
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        from yt_dlp import main as _ytdlp_main
+        _ytdlp_main()
+        sys.exit(0)
     print("=" * 56)
     print(f"VTuber Clip Studio · 本地下载助手 v{VERSION}")
     print(f"当前保存目录：{get_download_dir()}")

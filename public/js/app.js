@@ -243,16 +243,38 @@
     renderRadar();
   }
 
+
+  function normalizeTitleText(t) {
+    return String(t || "").toLowerCase().replace(/[\s\u3000]+/g, "").replace(/[!！?？。.,，、:：;；'"'"'"“”‘’()（）\[\]【】<>《》|｜/\\_-]+/g, "");
+  }
+  function titleSimilarity(a, b) {
+    const x = normalizeTitleText(a), y = normalizeTitleText(b);
+    if (!x || !y) return 0;
+    if (x.includes(y) || y.includes(x)) return Math.min(x.length, y.length) / Math.max(x.length, y.length);
+    const grams = (t) => { const set = new Set(); for (let i = 0; i < t.length - 1; i++) set.add(t.slice(i, i + 2)); return set; };
+    const gx = grams(x), gy = grams(y);
+    if (!gx.size || !gy.size) return 0;
+    let hit = 0;
+    for (const g of gx) if (gy.has(g)) hit += 1;
+    return (2 * hit) / (gx.size + gy.size);
+  }
+  // Bilibili search is fuzzy: searching a YouTube ID with no exact match
+  // returns unrelated recommendations. A hit only counts when the exact
+  // YouTube ID appears in its title/desc, or titles are genuinely similar.
+  function isVerifiedBiliHit(c, h) {
+    if (!h || !h.bvid) return false;
+    const vid = String(c.id || "").toLowerCase();
+    const hay = `${h.title || ""} ${h.description || h.desc || ""} ${(h.youtube_ids || []).join(" ")}`.toLowerCase();
+    if (vid && hay.includes(vid)) return true;
+    if (h.match_type === "pool_yt_id" && (h.youtube_ids || []).some((y) => String(y).toLowerCase() === vid)) return true;
+    return titleSimilarity(c.title || "", h.title || "") >= 0.55;
+  }
+
   function getVerifiedBiliHits(c) {
     const vid = (c.id || "").toLowerCase();
     const origTitle = (c.title || "").trim().toLowerCase();
     const ownAuthor = ((state.config && state.config.radar && state.config.radar.own_bili_author) || "").trim().toLowerCase();
-    const realIdHits = (c.bilibili_id_hits || []).filter((h) => {
-      if (!h || !h.bvid) return false;
-      if (h.match_type === "pool_yt_id" || h.match_type === "pool_orig_title" || h.match_type === "bili_search_yt_id") return true;
-      const hay = `${h.title || ""} ${h.description || ""} ${(h.youtube_ids || []).join(" ")}`.toLowerCase();
-      return Boolean((vid && hay.includes(vid)) || (origTitle.length >= 6 && hay.includes(origTitle)));
-    });
+    const realIdHits = (c.bilibili_id_hits || []).filter((h) => isVerifiedBiliHit(c, h));
     const srcHits = (c.bilibili_source_hits || []).filter((h) => h && h.bvid && (h.match_type === "recent_pool_desc" || h.match_type === "bili_search_source_id"));
     const aiBvMatch = (c.ai_reason || "").match(/BV[0-9A-Za-z]{10}/);
     const aiHit = aiBvMatch ? [{ bvid: aiBvMatch[0], url: `https://www.bilibili.com/video/${aiBvMatch[0]}/`, title: c.ai_reason }] : [];
@@ -471,10 +493,10 @@
         }
         enriched.push(h);
       }
-      c.bilibili_id_hits = enriched;
+      c.bilibili_id_hits = enriched.filter((h) => isVerifiedBiliHit(c, h));
       const ownAuthor = ((state.config && state.config.radar && state.config.radar.own_bili_author) || "").trim().toLowerCase();
       c.own_hit = ownAuthor ? (enriched.find((h) => (h.author || "").trim().toLowerCase() === ownAuthor) || null) : null;
-      return { blocked: false, hits: enriched.length };
+      return { blocked: false, hits: c.bilibili_id_hits.length };
     } catch (e) {
       throw e;
     }
@@ -829,10 +851,23 @@
           duration: it.duration, pubdate: it.pubdate, match_type: "bili_search_yt_id",
         });
       }
-      // Merge with any existing hits (e.g. pool_orig_title) instead of discarding them
-      const prev = (c.bilibili_id_hits || []).filter((h) => h && h.bvid && h.match_type && h.match_type !== "bili_search_yt_id");
-      const seenBv = new Set(hits.map((h) => h.bvid));
-      c.bilibili_id_hits = hits.concat(prev.filter((h) => !seenBv.has(h.bvid)));
+      // Verify each fuzzy search result against the exact ID / title first
+      const verified = [];
+      for (const h of hits.slice(0, 6)) {
+        try {
+          const v = await P.biliView(h.bvid, { cookie });
+          if (v && v.ok) {
+            h.description = String(v.desc || "").slice(0, 400);
+            h.youtube_ids = v.youtube_ids || [];
+            if (v.author) h.author = v.author;
+          }
+        } catch (_) {}
+        if (isVerifiedBiliHit(c, h)) verified.push(h);
+      }
+      // Merge with any existing verified hits instead of discarding them
+      const prev = (c.bilibili_id_hits || []).filter((h) => h && h.bvid && h.match_type !== "bili_search_yt_id" && isVerifiedBiliHit(c, h));
+      const seenBv = new Set(verified.map((h) => h.bvid));
+      c.bilibili_id_hits = verified.concat(prev.filter((h) => !seenBv.has(h.bvid)));
       return { blocked: false };
     } catch (e) {
       return { blocked: false, error: e && e.message };

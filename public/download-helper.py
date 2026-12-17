@@ -533,16 +533,46 @@ class Handler(BaseHTTPRequestHandler):
         return self._send_json(404, {"ok": False, "message": "未找到接口"})
 
 
+def run_gui(server):
+    import tkinter as tk
+    root = tk.Tk()
+    root.title("下载压制助手")
+    root.geometry("360x230")
+    root.resizable(False, False)
+    root.configure(bg="#14161c")
+    tk.Label(root, text="🎬 下载压制助手", font=("Microsoft YaHei", 15, "bold"),
+             fg="#f0b429", bg="#14161c").pack(pady=(18, 4))
+    tk.Label(root, text=f"v{VERSION} · 保持本窗口开着即可", font=("Microsoft YaHei", 9),
+             fg="#9aa3b2", bg="#14161c").pack()
+    status = tk.Label(root, text="● 已启动，等待网页连接…", font=("Microsoft YaHei", 10),
+                      fg="#38d39f", bg="#14161c")
+    status.pack(pady=(14, 4))
+    tk.Label(root, text=f"保存目录：{get_download_dir()}", font=("Microsoft YaHei", 8),
+             fg="#9aa3b2", bg="#14161c", wraplength=330).pack()
+    tk.Label(root, text=("FFmpeg：已检测到 ✅" if find_ffmpeg() else "FFmpeg：未检测到 ⚠️（压制需要，配置页有下载入口）"),
+             font=("Microsoft YaHei", 8), fg="#9aa3b2", bg="#14161c").pack(pady=(4, 0))
+    def on_close():
+        threading.Thread(target=server.shutdown, daemon=True).start()
+        root.destroy()
+    tk.Button(root, text="关闭助手", font=("Microsoft YaHei", 10), fg="#14161c", bg="#f0b429",
+              activebackground="#d9a41f", relief="flat", padx=18, pady=5, command=on_close).pack(pady=16)
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.mainloop()
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--run-yt-dlp":
         sys.argv = [sys.argv[0]] + sys.argv[2:]
         from yt_dlp import main as _ytdlp_main
         _ytdlp_main()
         sys.exit(0)
-    print("=" * 56)
-    print(f"VTuber Clip Studio · 下载压制助手 v{VERSION}")
-    print(f"当前保存目录：{get_download_dir()}")
-    print("保持本窗口开着，回到网页版点「✂️ 一键开烤」即可自动下载并导入工作台。")
-    print("按 Ctrl+C 可退出。")
-    print("=" * 56)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        run_gui(server)
+    except Exception:
+        print(f"VTuber Clip Studio · 下载压制助手 v{VERSION}（保持窗口开着，Ctrl+C 退出）")
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass

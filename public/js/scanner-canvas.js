@@ -232,11 +232,16 @@
     let px = 0, topPx = 0, botPx = 0;
     const midY = h >> 1;
     const rowCounts = new Int32Array(h);
+    const rowRuns = new Int32Array(h);
     for (let y = 0; y < h; y++) {
       const row = y * w;
+      let prevOn = 0;
       for (let x = 0; x < w; x++) {
         const idx = row + x;
-        if (!clean[idx]) continue;
+        const on = clean[idx] ? 1 : 0;
+        if (on && !prevOn) rowRuns[y] += 1;
+        prevOn = on;
+        if (!on) continue;
         mask[idx] = 1;
         px += 1;
         rowCounts[y] += 1;
@@ -341,8 +346,131 @@
       }
     }
 
-    const bboxLocal = px > 0 && maxX >= minX ? [minX, bandY0, maxX + 1, bandY1 + 1] : null;
-    return { mask, px, fgCount: px, edgeCount: px, topPx, botPx, total, color, bboxLocal };
+    // Dedicated subtitle-band bbox detector (does NOT affect colour stats above).
+    // Uses horizontal stroke transitions (rowRuns) so actual multi-character text
+    // beats tall anime avatar/background regions in full-frame vertical videos,
+    // and never rewards oversized bands by multiplying by band height.
+    let bboxLocal = null;
+    let subScore = 0;
+    if (px > 0) {
+      const rowTextW = new Float32Array(h);
+      let peakTW = 0;
+      for (let y = 0; y < h; y++) {
+        if (!rowCounts[y]) continue;
+        const runs = rowRuns[y];
+        const runFactor = runs >= 4 ? Math.min(14, runs) : runs * 0.25;
+        const tw = rowCounts[y] * runFactor;
+        rowTextW[y] = tw;
+        if (tw > peakTW) peakTW = tw;
+      }
+
+      const maxBandH = Math.max(24, Math.round(h * 0.30));
+      const minBandH = Math.max(4, Math.round(h * 0.015));
+
+      const collectBands = (yStart, yEnd, thrVal, gapMax) => {
+        const out = [];
+        let c = null, g = 0;
+        for (let y = yStart; y <= yEnd; y++) {
+          if (rowTextW[y] >= thrVal) {
+            if (!c) c = { y0: y, y1: y, weight: 0, runsSum: 0 };
+            c.y1 = y;
+            c.weight += rowTextW[y];
+            c.runsSum += rowRuns[y];
+            g = 0;
+          } else if (c && ++g > gapMax) {
+            out.push(c);
+            c = null;
+            g = 0;
+          }
+        }
+        if (c) out.push(c);
+        return out;
+      };
+
+      const rawBands = peakTW > 0
+        ? collectBands(0, h - 1, Math.max(20, peakTW * 0.14), Math.max(2, Math.round(h * 0.02)))
+        : [];
+
+      const candBands = [];
+      for (const b of rawBands) {
+        const bh = b.y1 - b.y0 + 1;
+        if (bh <= maxBandH) {
+          candBands.push(b);
+          continue;
+        }
+        // Oversized band (merged with avatar/UI): peel off dense text core at higher threshold
+        let locPeak = 0;
+        for (let y = b.y0; y <= b.y1; y++) if (rowTextW[y] > locPeak) locPeak = rowTextW[y];
+        const peeled = collectBands(b.y0, b.y1, Math.max(24, locPeak * 0.32), Math.max(1, Math.round(h * 0.014)));
+        let added = false;
+        for (const pb of peeled) {
+          if ((pb.y1 - pb.y0 + 1) <= maxBandH) {
+            candBands.push(pb);
+            added = true;
+          }
+        }
+        if (!added) {
+          // Sliding compact window fallback of height maxBandH inside the oversized band
+          let winSum = 0, bestSum = -1, bestY0 = b.y0;
+          for (let y = b.y0; y <= b.y1; y++) {
+            winSum += rowTextW[y];
+            if (y - b.y0 >= maxBandH) winSum -= rowTextW[y - maxBandH];
+            if (y - b.y0 + 1 >= maxBandH && winSum > bestSum) {
+              bestSum = winSum;
+              bestY0 = y - maxBandH + 1;
+            }
+          }
+          let wy0 = bestY0, wy1 = Math.min(b.y1, bestY0 + maxBandH - 1);
+          const trimThr = Math.max(16, locPeak * 0.22);
+          while (wy0 < wy1 && rowTextW[wy0] < trimThr) wy0++;
+          while (wy1 > wy0 && rowTextW[wy1] < trimThr) wy1--;
+          let wSum = 0, rSum = 0;
+          for (let y = wy0; y <= wy1; y++) { wSum += rowTextW[y]; rSum += rowRuns[y]; }
+          candBands.push({ y0: wy0, y1: wy1, weight: wSum, runsSum: rSum });
+        }
+      }
+
+      let bestSub = null;
+      let bestSubScore = -1;
+      for (const b of candBands) {
+        const bh = Math.max(1, b.y1 - b.y0 + 1);
+        const avgRuns = b.runsSum / bh;
+        const hBonus = bh >= minBandH ? 1.0 : 0.25;
+        const sc = (b.weight * Math.sqrt(Math.max(1, avgRuns)) * hBonus) / Math.pow(bh, 0.35);
+        if (sc > bestSubScore) { bestSubScore = sc; bestSub = b; }
+      }
+
+      if (bestSub) {
+        subScore = bestSubScore;
+        const sy0 = bestSub.y0, sy1 = bestSub.y1;
+        const sColCounts = new Int32Array(w);
+        let sPeakX = 0;
+        for (let y = sy0; y <= sy1; y++) {
+          const row = y * w;
+          for (let x = 0; x < w; x++) {
+            if (!clean[row + x]) continue;
+            sColCounts[x] += 1;
+            if (sColCounts[x] > sColCounts[sPeakX]) sPeakX = x;
+          }
+        }
+        const sThrX = Math.max(2, Math.floor(sColCounts[sPeakX] * 0.08));
+        const sGapX = Math.max(4, Math.round(w * 0.05));
+        let sx0 = sPeakX, sx1 = sPeakX, gx = 0;
+        for (let x = sPeakX - 1; x >= 0; x--) {
+          if (sColCounts[x] >= sThrX) { sx0 = x; gx = 0; }
+          else if (++gx > sGapX) break;
+        }
+        gx = 0;
+        for (let x = sPeakX + 1; x < w; x++) {
+          if (sColCounts[x] >= sThrX) { sx1 = x; gx = 0; }
+          else if (++gx > sGapX) break;
+        }
+        if (sx1 >= sx0) bboxLocal = [sx0, sy0, sx1 + 1, sy1 + 1];
+      } else if (maxX >= minX) {
+        bboxLocal = [minX, bandY0, maxX + 1, bandY1 + 1];
+      }
+    }
+    return { mask, px, fgCount: px, edgeCount: px, topPx, botPx, total, color, bboxLocal, subScore };
   }
 
   function computeMaskIoU(maskA, maskB) {
@@ -388,10 +516,19 @@
     return (Number(b[2]) - Number(b[0])) * (Number(b[3]) - Number(b[1]));
   }
 
+  function isPlausibleSubBbox(b) {
+    if (!validBbox(b)) return false;
+    const bh = Number(b[3]) - Number(b[1]);
+    return bh >= 14 && bh <= 380;
+  }
+
   function pickBetterBbox(prev, cur, curIsClean) {
     const pb = prev.bbox, cb = cur.bbox;
     if (!validBbox(cb)) return pb;
     if (!validBbox(pb)) return cb.map((v) => Math.round(Number(v)));
+    const pOk = isPlausibleSubBbox(pb), cOk = isPlausibleSubBbox(cb);
+    if (cOk && !pOk) return cb.map((v) => Math.round(Number(v)));
+    if (pOk && !cOk) return pb.map((v) => Math.round(Number(v)));
     if (curIsClean && prev.warning && !cur.warning) return cb.map((v) => Math.round(Number(v)));
     if (bboxArea(cb) >= bboxArea(pb)) return cb.map((v) => Math.round(Number(v)));
     return pb.map((v) => Math.round(Number(v)));
@@ -663,6 +800,7 @@
         frames: 1,
         mask: maskObj.mask,
         bestPx: maskObj.px,
+        bestSubScore: maskObj.subScore || 0,
         bestCrop: makeCrop(box),
         colors: [maskObj.color || "WHITE"],
         twoLineVotes: isTwoLine ? 1 : 0,
@@ -753,9 +891,15 @@
           const twoLineThr = Math.max(6, Math.round(maskObj.total * 0.00048));
           if (maskObj.topPx > twoLineThr && maskObj.botPx > twoLineThr) cur.twoLineVotes += 1;
           if (cur.colors.length < 60) cur.colors.push(maskObj.color || "WHITE");
+          const curBb = maskBboxTo1080(maskObj, box, diffW, diffH);
+          const curBbOk = isPlausibleSubBbox(curBb);
+          const prevBbOk = isPlausibleSubBbox(cur.bbox);
+          if (curBbOk && (!prevBbOk || (maskObj.subScore || 0) >= (cur.bestSubScore || 0))) {
+            cur.bbox = curBb;
+            cur.bestSubScore = maskObj.subScore || 0;
+          }
           if (maskObj.px > cur.bestPx) {
-            const curBb = maskBboxTo1080(maskObj, box, diffW, diffH);
-            if (validBbox(curBb)) cur.bbox = curBb;
+            if (!prevBbOk && !curBbOk && validBbox(curBb)) cur.bbox = curBb;
             cur.bestPx = maskObj.px;
             cur.bestCrop = makeCrop(box);
             cur.mask = maskObj.mask;

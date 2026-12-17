@@ -1436,6 +1436,27 @@
     return subCfg;
   }
 
+  // Actual rendered video rect inside #videoStage (accounts for object-fit: contain pillarbox/letterbox)
+  function getVideoRenderRect(stageEl, videoEl) {
+    const stageW = (stageEl && stageEl.clientWidth) || 640;
+    const stageH = (stageEl && stageEl.clientHeight) || 360;
+    const vidW = (videoEl && videoEl.videoWidth) || 1920;
+    const vidH = (videoEl && videoEl.videoHeight) || 1080;
+    const vidAspect = vidW / Math.max(1, vidH);
+    const stageAspect = stageW / Math.max(1, stageH);
+    let renderW = stageW, renderH = stageH, offsetX = 0, offsetY = 0;
+    if (vidAspect < stageAspect) {
+      renderH = stageH;
+      renderW = stageH * vidAspect;
+      offsetX = (stageW - renderW) / 2;
+    } else if (vidAspect > stageAspect) {
+      renderW = stageW;
+      renderH = stageW / vidAspect;
+      offsetY = (stageH - renderH) / 2;
+    }
+    return { stageW, stageH, vidW, vidH, renderW, renderH, offsetX, offsetY };
+  }
+
   // Live overlay preview mirrors ASS layout (92px stagger, auto-fit pos, colours)
   function updateLiveOverlay() {
     const v = $("#videoPlayer");
@@ -1460,14 +1481,16 @@
     subCfg.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || subCfg.mv1 || 165);
     subCfg.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || subCfg.mv2 || 315);
     subCfg.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || subCfg.font_scale || 1);
-    const stageH = ($("#videoStage") && $("#videoStage").clientHeight) || 360;
-    const stageW = ($("#videoStage") && $("#videoStage").clientWidth) || 640;
-    const scale = stageH / 1080;
-    const scaleX = stageW / 1920;
+    const rect = getVideoRenderRect($("#videoStage"), v);
+    const stageH = rect.stageH, stageW = rect.stageW;
+    const renderW = rect.renderW, renderH = rect.renderH;
+    const offsetX = rect.offsetX, offsetY = rect.offsetY;
+    const scale = renderH / 1080;
+    const scaleX = renderW / 1920;
     // 与压制一致：字号按宽度缩放，底部边距按实际画布比例换算（竖屏不放大）
-    const vidW = v.videoWidth || 1920, vidH = v.videoHeight || 1080;
+    const vidW = rect.vidW, vidH = rect.vidH;
     const resScale = vidW / 1920;
-    const bottomPx = (py) => Math.round(stageH * ((1080 - py) * resScale / vidH));
+    const bottomPx = (py) => Math.round(stageH - (offsetY + renderH) + renderH * ((1080 - py) * resScale / vidH));
     const bgOn = $("#wbSubBg") && $("#wbSubBg").checked;
     const laidOut = A.layoutActiveSubs ? A.layoutActiveSubs(actives, subCfg) : actives.map((s) => ({ sub: s, cx: 960, py: 800, an: 2, posMode: "", font: "" }));
     const keepIds = new Set();
@@ -1509,20 +1532,19 @@
         lineEl.textContent = String(active.zh || "").replace(/\\N/g, "\n");
       }
       if (lo.posMode) {
-        lineEl.style.left = `${Math.round(lo.cx * scaleX)}px`;
+        lineEl.style.left = `${Math.round(offsetX + (lo.cx / 1920) * renderW)}px`;
         lineEl.style.right = "auto";
         lineEl.style.width = "auto";
-        lineEl.style.maxWidth = `${Math.round(stageW * 0.92)}px`;
+        lineEl.style.maxWidth = `${Math.round(renderW * 0.94)}px`;
         lineEl.style.whiteSpace = "pre-wrap";
         lineEl.style.transform = "translateX(-50%)";
         if (lo.an === 8) {
-          lineEl.style.top = `${Math.round(lo.py * scale)}px`;
+          lineEl.style.top = `${Math.round(offsetY + (lo.py / 1080) * renderH)}px`;
           lineEl.style.bottom = "auto";
         } else {
-          // posMode py is a design-canvas (1080) coordinate: convert by
-          // fraction of frame height, not by the MarginV resScale formula
-          // (that squashed vertical-video auto-fit rows to the bottom).
-          lineEl.style.bottom = `${Math.round(stageH * (1080 - lo.py) / 1080)}px`;
+          // posMode py is a design-canvas (1080) coordinate: map into the
+          // actual rendered video rect (handles portrait pillarbox & landscape letterbox).
+          lineEl.style.bottom = `${Math.round(stageH - (offsetY + (lo.py / 1080) * renderH))}px`;
           lineEl.style.top = "auto";
         }
       } else {
@@ -2772,10 +2794,8 @@
         const sc = state.config.subtitles || {};
         const hasCustomPos = Array.isArray(active.custom_pos) && active.custom_pos.length === 2;
         const freeDrag = true;
-        const stageEl = $("#videoStage");
-        const stageH = (stageEl && stageEl.clientHeight) || 360;
-        const stageW = (stageEl && stageEl.clientWidth) || 640;
-        const scale = stageH / 1080, scaleX = stageW / 1920;
+        const dragRect = getVideoRenderRect($("#videoStage"), $("#videoPlayer"));
+        const scale = dragRect.renderH / 1080, scaleX = dragRect.renderW / 1920;
         const startX = e.clientX, startY = e.clientY;
         dragEl.classList.add("dragging");
         try { dragEl.setPointerCapture(e.pointerId); } catch (_) { try { ovEl.setPointerCapture(e.pointerId); } catch (_) {} }

@@ -350,7 +350,7 @@
       // Sanity: a bbox taller than 30% of the frame is mask noise (full-frame
       // scan catching avatar/UI edges), not a subtitle. Fall back to the
       // fixed MarginV preset instead of sticking to a bogus box.
-      if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0 && (y1 - y0) <= 324) {
+      if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0 && (y1 - y0) <= 380) {
         let cx = Math.round((x0 + x1) / 2);
         cx = Math.abs(cx - 960) <= 120 ? 960 : Math.max(180, Math.min(1740, cx));
         if (y0 < 120) {

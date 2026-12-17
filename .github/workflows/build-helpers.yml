@@ -19,7 +19,7 @@ jobs:
       - name: Install build deps
         run: pip install pyinstaller yt-dlp
       - name: Build download helper exe
-        run: pyinstaller --onefile --console --name "VTuberClipStudio-DownloadHelper" --collect-all yt_dlp public/download-helper.py
+        run: pyinstaller --onefile --windowed --name "VTuberClipStudio-DownloadHelper" --collect-all yt_dlp public/download-helper.py
       - name: Build compress helper exe
         run: pyinstaller --onefile --console --name "VTuberClipStudio-CompressHelper" public/compress-helper.py
       - name: Publish to helpers release

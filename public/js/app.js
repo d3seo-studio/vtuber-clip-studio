@@ -320,6 +320,7 @@
             <button class="btn primary btn-pick" data-id="${escapeAttr(c.id || "")}" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" data-ch="${escapeAttr(c.channel || "")}">✂️ 一键开烤</button>
             <button class="btn btn-check-hit" data-id="${escapeAttr(c.id || "")}">🛡️ 一键防撞车</button>
             <a class="btn" href="https://search.bilibili.com/all?keyword=${escapeAttr(encodeURIComponent(c.title || c.id || ""))}" target="_blank" rel="noopener" style="text-decoration:none" title="手动查重兜底：在 B 站搜索同名标题">🔍 去B站搜同名</a>
+            <button class="btn btn-ytdlp-dl" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" title="通过本机下载助手用 yt-dlp 下载（需先运行 download-helper.py）">⬇️ yt-dlp下载</button>
             <a class="btn" href="${escapeAttr(c.url || "#")}" target="_blank" rel="noopener" style="text-decoration:none">↗ 油管</a>
             ${hitUrl ? `<a class="btn" href="${escapeAttr(hitUrl)}" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(240,180,41,0.45);color:var(--yellow)" title="${escapeAttr(firstHit.bvid || "")}">🔗 看撞车稿件</a>` : ""}
           </div>
@@ -386,6 +387,32 @@
 
     $$(".btn-pick").forEach((btn) => {
       btn.onclick = () => openCandidateInWorkbench(btn.dataset);
+    });
+    $$(".btn-ytdlp-dl").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const oldText = btn.textContent;
+        try {
+          btn.textContent = "⬇️ 连接助手...";
+          const { job_id } = await P.downloadViaHelper(btn.dataset.url, btn.dataset.title);
+          btn.textContent = "⬇️ 下载中...";
+          for (let i = 0; i < 600; i++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            const st = await P.downloadHelperStatus(job_id);
+            if (st.status === "done") {
+              showLog("✅ yt-dlp 下载完成", st.file || "已保存到 下载/VTuberClipStudio");
+              break;
+            }
+            if (st.status === "error") throw new Error(st.message || "下载失败");
+            btn.textContent = `⬇️ ${Math.round(st.progress || 0)}%`;
+          }
+        } catch (e) {
+          showLog("❌ 下载助手未连接或下载失败", `${e.message || e}\n请先下载并运行本地下载助手 download-helper.py（配置页有说明），且已 pip install -U yt-dlp`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = oldText;
+        }
+      };
     });
     $$(".btn-check-hit").forEach((btn) => {
       btn.onclick = async () => {

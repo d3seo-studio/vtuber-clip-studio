@@ -379,6 +379,30 @@
     });
   }
 
+
+  // Local download helper (download-helper.py on the user's PC, yt-dlp)
+  const DOWNLOAD_HELPER_BASE = "http://127.0.0.1:8766";
+  async function downloadHelperPing() {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/ping`, { method: "GET" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+  async function downloadViaHelper(url, title) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/download`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: String(url || ""), title: String(title || "") }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
+    return data;
+  }
+  async function downloadHelperStatus(jobId) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/status?id=${encodeURIComponent(jobId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
   const Proxy = {
     MAX_DURATION_SEC,
     URL_SHORTCUTS,
@@ -399,6 +423,9 @@
     ytResolve,
     filterDuration,
     sanitizeRadarPayload,
+    downloadHelperPing,
+    downloadViaHelper,
+    downloadHelperStatus,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = Proxy;

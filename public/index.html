@@ -636,6 +636,12 @@
                   <li>点 <a href="/bili-helper.user.js" target="_blank" rel="noopener" style="color:var(--gold)">安装 B站防撞车助手脚本</a>，在油猴页面点「安装」；</li>
                   <li>刷新本页，点左边「🧪 测试 B 站登录态」看到你的昵称即成功。查重走你自己的网络和浏览器登录态，<strong>网页看不到你的 Cookie，也不用再粘 SESSDATA</strong>。没装脚本时，每张卡片上有「🔍 去B站搜同名」可手动查重。</li>
                 </ol>
+                <div class="guide-h" style="color:var(--gold)">⬇️ 本地下载助手（网页点按钮，本机 yt-dlp 自动下载）</div>
+                <ol style="margin:0 0 10px;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
+                  <li>先装 yt-dlp：终端运行 <code>pip install -U yt-dlp</code>；</li>
+                  <li>下载 <a href="/download-helper.py" download style="color:var(--gold)">download-helper.py</a> 并双击运行，保持窗口开着；</li>
+                  <li>回雷达卡片点「⬇️ yt-dlp下载」，视频自动下到 <code>下载/VTuberClipStudio</code>。助手只监听本机、只接受 YouTube 链接。</li>
+                </ol>
                 <div class="guide-h" style="color:var(--gold)">📖 备选：用 F12 拿到 SESSDATA 手动填（服务器 IP 被 B 站风控时可能无效）</div>
                 <ol style="margin:0;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
                   <li>用电脑浏览器打开 <code>bilibili.com</code> 并登录你的 B 站账号；</li>
@@ -838,10 +844,10 @@
 
   <script src="./js/catalog.js"></script>
   <script src="./js/storage.js"></script>
-  <script src="./js/proxy.js?v=20261217d"></script>
+  <script src="./js/proxy.js?v=20261217e"></script>
   <script src="./js/ass-builder.js"></script>
   <script src="./js/scanner-canvas.js"></script>
   <script src="./js/ai-pipeline.js"></script>
-  <script src="./js/app.js?v=20261217d"></script>
+  <script src="./js/app.js?v=20261217e"></script>
 </body>
 </html>

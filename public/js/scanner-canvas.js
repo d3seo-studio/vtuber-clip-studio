@@ -837,6 +837,7 @@
           ja: "",
           zh: "",
           warning: "",
+          _mask: cur.mask,
         });
         crops.push(cur.bestCrop);
         if (store && o.persist_crops !== false) {
@@ -930,6 +931,51 @@
     }
     if (ctrl.isCancelled()) {
       return { cancelled: true, duration, width: w, height: h, sampled, events: [], sheets: [], count: 0 };
+    }
+
+    // Boundary refinement: coarse scan grid (e.g. 2fps = 0.5s) puts every
+    // start/end on integer/half-second points. Probe inside each boundary
+    // interval at dt/5 steps against the segment mask to find the real
+    // appear/disappear moment (~0.1s precision).
+    if (events.length && dt > 0.12) {
+      onProgress({ pct: 58, stage: "正在细化字幕时间轴", detail: `${events.length} 段` });
+      const step = dt / 5;
+      const probeMask = async (t, zi) => {
+        try { await seekVideo(video, t); } catch (_) { return null; }
+        const box = roiBoxes[zi] || roiBoxes[0];
+        const [rx0, rx1, ry0, ry1] = box;
+        const rw = Math.max(1, rx1 - rx0), rh = Math.max(1, ry1 - ry0);
+        const diffW = Math.min(480, rw);
+        const diffH = Math.max(1, Math.round(rh * diffW / rw));
+        if (work.width !== diffW || work.height !== diffH) { work.width = diffW; work.height = diffH; }
+        ctx.drawImage(video, rx0, ry0, rw, rh, 0, 0, diffW, diffH);
+        let frameData = null;
+        try { frameData = ctx.getImageData(0, 0, diffW, diffH).data; } catch (_) { return null; }
+        return extractTextMask(frameData, diffW, diffH, scanMode, rw);
+      };
+      for (const ev of events) {
+        if (ctrl.isCancelled()) break;
+        if (!ev._mask) continue;
+        const zi = Math.max(0, (ev.zone || 1) - 1);
+        const present = async (t) => {
+          const m = await probeMask(t, zi);
+          return m ? computeMaskIoU(ev._mask, m.mask) >= Math.max(0.35, iouThr - 0.25) : false;
+        };
+        if (ev.start > 0) {
+          for (let t = ev.start - dt + step; t < ev.start - 0.001; t += step) {
+            if (await present(t)) { ev.start = Math.round(t * 100) / 100; break; }
+          }
+        }
+        if (ev.end < duration) {
+          let lastPresent = null;
+          for (let t = ev.end - dt + step; t < ev.end - 0.001; t += step) {
+            if (await present(t)) lastPresent = t;
+          }
+          if (lastPresent !== null) ev.end = Math.round((lastPresent + step) * 100) / 100;
+        }
+        delete ev._mask;
+      }
+      for (const ev of events) delete ev._mask;
     }
 
     if (roiBoxes.length > 1 && events.length) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VTuber Clip Studio · B站防撞车助手
 // @namespace    https://vtuber-clip-studio.pages.dev
-// @version      1.0.1
+// @version      1.0.2
 // @description  让 VTuber Clip Studio 网页版通过你自己的浏览器 IP 与 B 站登录态做防撞车查重。网页看不到你的 Cookie，本脚本只回传搜索结果，绝不回传 Cookie。
 // @match        https://vtuber-clip-studio.pages.dev/*
 // @match        http://127.0.0.1/*
@@ -208,13 +208,13 @@
   }
 
   window.addEventListener("message", function (event) {
-    if (event.source !== window) return;
+    if (event.origin && event.origin !== window.location.origin) return;
     var msg = event.data;
     if (!msg || msg.type !== "vcs-bili-request" || !msg.id) return;
     var reply = function (payload) {
       window.postMessage({ type: "vcs-bili-response", id: msg.id, payload: payload }, window.location.origin);
     };
-    if (msg.action === "ping") { reply({ ok: true, helper: true, version: "1.0.1" }); return; }
+    if (msg.action === "ping") { reply({ ok: true, helper: true, version: "1.0.2" }); return; }
     var work = msg.action === "nav" ? handleNav()
       : msg.action === "search" ? handleSearch(msg)
       : msg.action === "view" ? handleView(msg)
@@ -224,5 +224,5 @@
     });
   });
 
-  window.postMessage({ type: "vcs-bili-helper-ready", version: "1.0.1" }, window.location.origin);
+  window.postMessage({ type: "vcs-bili-helper-ready", version: "1.0.2" }, window.location.origin);
 })();

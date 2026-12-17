@@ -262,7 +262,7 @@
         reject(new Error("helper timeout"));
       }, timeoutMs || 15000);
       function onMsg(event) {
-        if (event.source !== window) return;
+        if (event.origin && event.origin !== window.location.origin) return;
         const msg = event.data;
         if (!msg || msg.type !== "vcs-bili-response" || msg.id !== id) return;
         clearTimeout(timer);
@@ -276,7 +276,7 @@
   let biliHelperReady = false;
   if (typeof window !== "undefined" && window.addEventListener) {
     window.addEventListener("message", (event) => {
-      if (event.source === window && event.data && event.data.type === "vcs-bili-helper-ready") {
+      if (event.data && event.data.type === "vcs-bili-helper-ready") {
         biliHelperReady = true;
         biliHelperPromise = Promise.resolve(true);
       }

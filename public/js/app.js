@@ -223,9 +223,19 @@
     try { localStorage.setItem("vcs_radar_latest", JSON.stringify(data)); } catch (_) {}
   }
 
+  function formatLocalDateTime(value) {
+    if (!value) return "尚未刷新";
+    const raw = String(value).trim();
+    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? raw.replace(" ", "T") + "Z" : raw;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return raw;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
   async function loadRadar() {
     state.radar = sanitizeRadarData(loadRadarFromStorage());
-    const gen = state.radar.generated_at || "尚未刷新";
+    const gen = formatLocalDateTime(state.radar.generated_at);
     const c1 = (state.radar.candidates || []).length;
     const c2 = (state.radar.gta_hot_candidates || []).length;
     const meta = $("#radarMeta");
@@ -342,7 +352,7 @@
     if (sec) sec.innerHTML = html || `<div class="empty-state">暂无匹配的今日候选，点右上角「🔄 刷新今日推荐」拉取最新切片！</div>`;
     const meta = $("#radarMeta");
     if (meta) {
-      const gen = (state.radar && state.radar.generated_at) || "尚未刷新";
+      const gen = formatLocalDateTime(state.radar && state.radar.generated_at);
       const allC1 = ((state.radar && state.radar.candidates) || []).length;
       const allC2 = ((state.radar && state.radar.gta_hot_candidates) || []).length;
       const countText = hideHit
@@ -771,7 +781,7 @@
       return 0;
     });
     const payload = sanitizeRadarData({
-      generated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+      generated_at: new Date().toISOString(),
       candidates: favFirst,
       gta_hot_candidates: gtaList,
       bilibili_recent_by_vtuber: biliRecent,

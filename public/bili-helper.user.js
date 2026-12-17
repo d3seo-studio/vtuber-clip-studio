@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VTuber Clip Studio · B站防撞车助手
 // @namespace    https://vtuber-clip-studio.pages.dev
-// @version      1.0.0
+// @version      1.0.1
 // @description  让 VTuber Clip Studio 网页版通过你自己的浏览器 IP 与 B 站登录态做防撞车查重。网页看不到你的 Cookie，本脚本只回传搜索结果，绝不回传 Cookie。
 // @match        https://vtuber-clip-studio.pages.dev/*
 // @match        http://127.0.0.1/*
@@ -120,17 +120,36 @@
     var page = Math.max(1, Number(msg.page || 1));
     var pageSize = Math.max(1, Math.min(50, Number(msg.page_size || 10)));
     var order = String(msg.order || "totalrank");
-    return getMixinKey().then(function (mixinKey) {
-      var url;
-      if (mixinKey) {
-        var params = { search_type: "video", keyword: keyword, order: order, page: String(page), page_size: String(pageSize), wts: String(Math.floor(Date.now() / 1000)) };
-        var query = Object.keys(params).sort().map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
-        url = API + ALLOWED.search + "?" + query + "&w_rid=" + md5Hex(query + mixinKey);
-      } else {
-        url = API + ALLOWED.search_plain + "?search_type=video&keyword=" + encodeURIComponent(keyword) +
-          "&order=" + encodeURIComponent(order) + "&page=" + page + "&page_size=" + pageSize;
+    function buildUrl(mixinKey, withDm) {
+      var params = { search_type: "video", keyword: keyword, order: order, page: String(page), page_size: String(pageSize) };
+      if (withDm) {
+        params.dm_img_list = "[]";
+        params.dm_img_str = "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ";
+        params.dm_cover_img_str = "QU5HTEUgKEludGVsLCBJbnRlbChSKSBVSEQgR3JhcGhpY3MgNjMwKQ";
+        params.dm_img_inter = '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}';
       }
-      return gmGet(url, "https://search.bilibili.com/");
+      if (mixinKey) {
+        params.wts = String(Math.floor(Date.now() / 1000));
+        var query = Object.keys(params).sort().map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
+        return API + ALLOWED.search + "?" + query + "&w_rid=" + md5Hex(query + mixinKey);
+      }
+      var q2 = Object.keys(params).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
+      return API + ALLOWED.search_plain + "?" + q2;
+    }
+    function attempt(urls) {
+      if (!urls.length) return Promise.resolve({ code: -412, message: "request was banned" });
+      return gmGet(urls[0], "https://search.bilibili.com/").then(function (data) {
+        if (Number(data && data.code) === -412 && urls.length > 1) return attempt(urls.slice(1));
+        return data;
+      });
+    }
+    return getMixinKey().then(function (mixinKey) {
+      return attempt([
+        buildUrl(mixinKey, true),
+        buildUrl("", true),
+        buildUrl(mixinKey, false),
+        buildUrl("", false),
+      ]);
     }).then(function (data) {
       var result = [];
       if (Number(data && data.code) === 0) {
@@ -195,7 +214,7 @@
     var reply = function (payload) {
       window.postMessage({ type: "vcs-bili-response", id: msg.id, payload: payload }, window.location.origin);
     };
-    if (msg.action === "ping") { reply({ ok: true, helper: true, version: "1.0.0" }); return; }
+    if (msg.action === "ping") { reply({ ok: true, helper: true, version: "1.0.1" }); return; }
     var work = msg.action === "nav" ? handleNav()
       : msg.action === "search" ? handleSearch(msg)
       : msg.action === "view" ? handleView(msg)
@@ -205,5 +224,5 @@
     });
   });
 
-  window.postMessage({ type: "vcs-bili-helper-ready", version: "1.0.0" }, window.location.origin);
+  window.postMessage({ type: "vcs-bili-helper-ready", version: "1.0.1" }, window.location.origin);
 })();

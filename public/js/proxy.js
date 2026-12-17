@@ -273,11 +273,25 @@
       window.postMessage(Object.assign({ type: "vcs-bili-request", id, action }, fields || {}), window.location.origin);
     });
   }
+  let biliHelperReady = false;
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("message", (event) => {
+      if (event.source === window && event.data && event.data.type === "vcs-bili-helper-ready") {
+        biliHelperReady = true;
+        biliHelperPromise = Promise.resolve(true);
+      }
+    });
+  }
   function biliHelperAvailable() {
+    if (biliHelperReady) return Promise.resolve(true);
     if (!biliHelperPromise) {
-      biliHelperPromise = biliHelperRequest("ping", {}, 800)
-        .then((r) => Boolean(r && r.helper))
-        .catch(() => false);
+      biliHelperPromise = biliHelperRequest("ping", {}, 2500)
+        .then((r) => {
+          const ok = Boolean(r && r.helper);
+          if (!ok) biliHelperPromise = null;
+          return ok;
+        })
+        .catch(() => { biliHelperPromise = null; return false; });
     }
     return biliHelperPromise;
   }

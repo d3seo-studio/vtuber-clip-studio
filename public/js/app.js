@@ -1859,19 +1859,19 @@
     const statusEl = $("#biliNavStatus");
     const rawInput = ($("#cfgBiliCookie") && $("#cfgBiliCookie").value.trim()) || "";
     const cookie = S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput(rawInput) : rawInput;
-    if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在通过 /api/bili/nav 测试 B 站登录态..."; }
+    if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在测试 B 站登录态（优先走助手脚本）..."; }
     try {
       const data = await P.biliNav(cookie);
       if (data && data.isLogin) {
         if (statusEl) {
           statusEl.className = "pw-cookie-status ok";
-          statusEl.textContent = `✅ 登录有效：${data.uname || "（未知昵称）"} · UID ${data.mid || 0}`;
+          statusEl.textContent = `✅ 登录有效：${data.uname || "（未知昵称）"} · UID ${data.mid || 0}（${data.via === "helper" ? "助手脚本" : "服务器"}）`;
         }
         showLog("🧪 B 站登录态有效", `昵称：${data.uname}\nUID：${data.mid}`);
       } else {
         if (statusEl) {
           statusEl.className = "pw-cookie-status err";
-          statusEl.textContent = `⚠️ 未登录或 Cookie 失效（code=${data && data.code !== undefined ? data.code : "?"}，${(data && data.message) || "未登录"}）`;
+          statusEl.textContent = `⚠️ 未登录或被风控（code=${data && data.code !== undefined ? data.code : "?"}，${(data && data.message) || "未登录"}，通道：${data && data.via === "helper" ? "助手脚本" : "服务器-未检测到助手"}）`;
         }
         showLog("🧪 B 站登录态无效", `code=${data && data.code} · ${(data && data.message) || ""}`);
       }

@@ -283,7 +283,7 @@ def run_compress(job_id, video, ass):
     if not ffmpeg:
         job.update(status="error", message="没检测到 FFmpeg，请先安装后重启助手")
         return
-    out = get_download_dir() / (Path(video).stem + "_zh.mp4")
+    out = (Path(output_dir).expanduser() if output_dir else get_download_dir()) / (Path(video).stem + "_zh.mp4")
     out.parent.mkdir(parents=True, exist_ok=True)
     duration = 0
     try:

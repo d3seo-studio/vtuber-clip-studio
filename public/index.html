@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217z9" />
+  <link rel="stylesheet" href="./style.css?v=20261217za" />
 </head>
 <body>
   <div class="app-shell">
@@ -819,6 +819,10 @@
         <div id="compressDropAss" class="dl-drop-zone" style="margin-bottom:10px">💬 <b>拖入 .ass 字幕</b>（或点击选择）<div id="compressAssName" class="muted small"></div></div>
         <input id="compressFileVideo" type="file" accept="video/*,.mp4,.mkv,.webm,.mov" style="display:none" />
         <input id="compressFileAss" type="file" accept=".ass,.srt" style="display:none" />
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+          <span class="muted small" style="white-space:nowrap">📁 成品输出到</span>
+          <input id="compressOutDir" type="text" placeholder="留空 = 自动下载保存目录" style="flex:1" />
+        </div>
         <div id="compressProgWrap" class="notice-block hidden">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <strong id="compressStatus" style="color:var(--gold)">准备压制…</strong>
@@ -947,12 +951,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217z9"></script>
-  <script src="./js/storage.js?v=20261217z9"></script>
-  <script src="./js/proxy.js?v=20261217z9"></script>
-  <script src="./js/ass-builder.js?v=20261217z9"></script>
-  <script src="./js/scanner-canvas.js?v=20261217z9"></script>
-  <script src="./js/ai-pipeline.js?v=20261217z9"></script>
-  <script src="./js/app.js?v=20261217z9"></script>
+  <script src="./js/catalog.js?v=20261217za"></script>
+  <script src="./js/storage.js?v=20261217za"></script>
+  <script src="./js/proxy.js?v=20261217za"></script>
+  <script src="./js/ass-builder.js?v=20261217za"></script>
+  <script src="./js/scanner-canvas.js?v=20261217za"></script>
+  <script src="./js/ai-pipeline.js?v=20261217za"></script>
+  <script src="./js/app.js?v=20261217za"></script>
 </body>
 </html>

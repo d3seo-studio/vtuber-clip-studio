@@ -410,10 +410,10 @@
     return data.path;
   }
 
-  async function compressStart(videoPath, assPath) {
+  async function compressStart(videoPath, assPath, outputDir) {
     const res = await fetch(`${DOWNLOAD_HELPER_BASE}/compress/start`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ video: videoPath, ass: assPath }),
+      body: JSON.stringify({ video: videoPath, ass: assPath, output_dir: outputDir || "" }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.message || "压制启动失败");

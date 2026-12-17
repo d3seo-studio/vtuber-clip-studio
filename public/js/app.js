@@ -3045,7 +3045,7 @@
         setCompressProgress(2, "正在把文件交给本机助手…");
         const vp = await P.compressUpload(compressVideoFile, "video");
         const ap = await P.compressUpload(compressAssFile, "ass");
-        const started = await P.compressStart(vp, ap);
+        const started = await P.compressStart(vp, ap, ($("#compressOutDir") && $("#compressOutDir").value.trim()) || "");
         localStorage.setItem("vcs_compress_job", started.job_id);
         pollCompress(started.job_id);
       } catch (e) {

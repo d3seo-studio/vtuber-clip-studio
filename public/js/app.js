@@ -1792,6 +1792,8 @@
     subCfg.auto_follow_pos = false;
     if (ocrMode !== "vision_api") subCfg.auto_match_font = false;
     const title = (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio";
+    const vid = $("#videoPlayer");
+    if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
     const content = A.buildAssContent(state.currentSubs, subCfg, title);
     const base = (state.currentPid || "subtitles").replace(/[^\w.-]+/g, "_");
     downloadTextFile(`${base}.ass`, "\ufeff" + content, "text/plain;charset=utf-8");
@@ -2998,6 +3000,8 @@
       }
       if (state.currentSubs && state.currentSubs.length && !compressAssFile) {
         const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+        const vid = $("#videoPlayer");
+        if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
         const content = A.buildAssContent(state.currentSubs, subCfg, (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio");
         compressAssFile = new File(["\ufeff" + content], ((state.currentPid || "subtitles") + ".ass"), { type: "text/plain" });
         if ($("#compressAssName")) $("#compressAssName").textContent = `✅ 已自动生成字幕（${state.currentSubs.length} 条）`;

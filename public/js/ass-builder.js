@@ -179,19 +179,24 @@
     const cfg = applyModeGate(subCfg || {});
     const pal = palette();
     const fontName = cfg.font_name || "Noto Sans SC Black";
-    const fontScale = Number(cfg.font_scale || 1.0) || 1.0;
-    const ml = Math.trunc(Number(cfg.margin_l === undefined ? 80 : cfg.margin_l));
-    const mr = Math.trunc(Number(cfg.margin_r === undefined ? 80 : cfg.margin_r));
-    const mv1 = Math.trunc(Number(cfg.mv1 === undefined ? 165 : cfg.mv1));
-    const mv2 = Math.trunc(Number(cfg.mv2 === undefined ? 315 : cfg.mv2));
-    const mvBig = Math.trunc(Number(cfg.mv_big === undefined ? 230 : cfg.mv_big));
+    const playResX = Math.trunc(Number(cfg.play_res_x || 1920)) || 1920;
+    const playResY = Math.trunc(Number(cfg.play_res_y || 1080)) || 1080;
+    // Font/margins were designed on a 1920-wide canvas; scale by width so
+    // vertical video does not blow the subtitle up to fill the frame.
+    const resScale = playResX / 1920;
+    const fontScale = (Number(cfg.font_scale || 1.0) || 1.0) * resScale;
+    const ml = Math.trunc(Number(cfg.margin_l === undefined ? 80 : cfg.margin_l) * resScale);
+    const mr = Math.trunc(Number(cfg.margin_r === undefined ? 80 : cfg.margin_r) * resScale);
+    const mv1 = Math.trunc(Number(cfg.mv1 === undefined ? 165 : cfg.mv1) * resScale);
+    const mv2 = Math.trunc(Number(cfg.mv2 === undefined ? 315 : cfg.mv2) * resScale);
+    const mvBig = Math.trunc(Number(cfg.mv_big === undefined ? 230 : cfg.mv_big) * resScale);
 
     const lines = [
       "[Script Info]",
       `Title: ${title || "VTuber Clip Studio"}`,
       "ScriptType: v4.00+",
-      "PlayResX: 1920",
-      "PlayResY: 1080",
+      `PlayResX: ${playResX}`,
+      `PlayResY: ${playResY}`,
       "ScaledBorderAndShadow: yes",
       "",
       "[V4+ Styles]",
@@ -202,7 +207,7 @@
     const paletteKeys = Object.keys(pal);
     for (const name of paletteKeys) {
       const [pri, outC, sz, ow] = pal[name];
-      const scaledSz = Math.max(24, Math.round(Number(sz) * fontScale));
+      const scaledSz = Math.max(12, Math.round(Number(sz) * fontScale));
       for (const [suffix, mv] of [["1L", mv1], ["2L", mv2], ["BIG", mvBig]]) {
         lines.push(
           `Style: ${name}_${suffix},${fontName},${scaledSz},${rgbHexToAss(pri)},&H000000FF,` +

@@ -242,6 +242,47 @@
       onLog(`视觉识字进度：${done}/${sheets.length} 张完成（已识别 ${Object.keys(merged).length} 条）`);
     }
 
+    // Retry sheets that contain ids the model skipped (common: last row / blue text).
+    const missingIds = () => events.filter((ev) => !merged[ev.id]).map((ev) => ev.id);
+    let missing = missingIds();
+    if (missing.length && sheets.length) {
+      const ranges = [];
+      let acc = 0;
+      for (const sh of sheets) {
+        const cnt = Number(sh.count || 0) || Math.ceil(events.length / sheets.length);
+        ranges.push([acc, acc + cnt]);
+        acc += cnt;
+      }
+      const retrySheets = sheets.filter((sh, i) => {
+        const [a, b] = ranges[i];
+        return events.slice(a, b).some((ev) => missing.includes(ev.id));
+      });
+      onLog(`🔁 有 ${missing.length} 条未识别（编号 ${missing.join(",")}），单独重试 ${retrySheets.length} 张拼图...`);
+      for (const sh of retrySheets) {
+        try {
+          const content = await P.aiChat({
+            base_url: slot.base_url,
+            api_key: slot.api_key,
+            model: slot.model,
+            proxy_mode: slot.proxy_mode,
+            messages: [{
+              role: "user",
+              content: [
+                { type: "text", text: prompt + `\n注意：编号 ${missing.join("、")} 都有说话字幕，上次漏读了，请逐条读出，不要跳过任何编号。` },
+                { type: "image_url", image_url: { url: sh.dataUrl || sh.data_url || sh.url } },
+              ],
+            }],
+            temperature: 0.2,
+          });
+          Object.assign(merged, parseVisionRowsEx(content));
+        } catch (e) {
+          onLog(`⚠️ 漏识别重试失败：${e.message}`);
+        }
+      }
+      missing = missingIds();
+      if (missing.length) onLog(`⚠️ 仍有 ${missing.length} 条未识别（编号 ${missing.join(",")}），已保留空行标黄，请手动填写`);
+    }
+
     let matchedCount = 0;
     for (const ev of events) {
       const hit = merged[ev.id];
@@ -252,11 +293,13 @@
         matchedCount += 1;
       }
     }
-    // Drop non-subtitle empty frames when Vision AI successfully recognized lines
-    if (matchedCount > 0 && o.keep_empty !== true) {
-      const kept = events.filter((ev) => String(ev.ja || "").trim() || String(ev.zh || "").trim());
-      kept.forEach((ev, idx) => { ev.id = idx + 1; });
-      return kept;
+    // Never silently drop unrecognized rows: keep them blank + warned for manual fill.
+    if (matchedCount > 0) {
+      for (const ev of events) {
+        if (!String(ev.ja || "").trim() && !String(ev.zh || "").trim()) {
+          ev.warning = ev.warning || "未识别，请手动填写";
+        }
+      }
     }
     return events;
   }

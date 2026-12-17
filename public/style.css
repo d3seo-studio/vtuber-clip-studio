@@ -991,3 +991,8 @@ body[data-mode="light"] .roi-highlight-select {
   border-color: #facc15;
   color: var(--text);
 }
+
+.sheet-lightbox { position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,0.88); display: flex; align-items: center; justify-content: center; }
+.sheet-lightbox img { max-width: 94vw; max-height: 92vh; object-fit: contain; }
+.sheet-lightbox-close { position: absolute; top: 16px; right: 20px; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface, #1d2029); color: var(--text); font-size: 18px; cursor: pointer; }
+.sheet-lightbox-hint { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: #9aa3b2; font-size: 12px; }

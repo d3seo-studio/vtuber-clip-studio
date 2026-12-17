@@ -462,9 +462,19 @@
     const o = opts || {};
     if (!crops || !crops.length) return [];
     const first = crops[0];
-    const aspect = Math.max(1.0, first.width / Math.max(1, first.height));
-    const rowW = 1400;
-    const rowH = Math.max(120, Math.min(360, Math.round(rowW / Math.max(aspect, 1.0))));
+    const aspect = Math.max(0.2, first.width / Math.max(1, first.height));
+    // Adaptive row size: vertical video gets a narrow-but-tall row so the text
+    // stays large when the vision model downscales the sheet (no huge black bars).
+    let rowH = 360;
+    let rowW = Math.round((rowH - 4) * aspect);
+    if (rowW < 560) {
+      rowH = Math.min(760, Math.round(564 / aspect));
+      rowW = Math.round((rowH - 4) * aspect);
+    }
+    if (rowW > 1400) {
+      rowW = 1400;
+      rowH = Math.max(120, Math.min(360, Math.round(rowW / aspect)));
+    }
     const maxSheetPx = 2400000;
     const maxRows = Math.max(4, Math.min(25, Number(o.max_rows || 25)));
     const perSheet = Math.max(4, Math.min(maxRows, Math.floor(maxSheetPx / ((rowW + 110) * rowH))));

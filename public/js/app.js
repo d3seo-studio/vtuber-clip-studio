@@ -1188,18 +1188,18 @@
       img.onclick = () => {
         const sh = sheets[Number(img.dataset.sheetIdx)];
         if (!sh || !sh.dataUrl) return;
-        try {
-          const parts = sh.dataUrl.split(",");
-          const mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/jpeg";
-          const bin = atob(parts[1] || "");
-          const arr = new Uint8Array(bin.length);
-          for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
-          const url = URL.createObjectURL(new Blob([arr], { type: mime }));
-          window.open(url, "_blank");
-          setTimeout(() => URL.revokeObjectURL(url), 60000);
-        } catch (_) {}
+        const box = $("#sheetLightbox");
+        const big = $("#sheetLightboxImg");
+        if (box && big) { big.src = sh.dataUrl; box.classList.remove("hidden"); }
       };
     });
+    const lb = $("#sheetLightbox");
+    if (lb && !lb.dataset.bound) {
+      lb.dataset.bound = "1";
+      const closeLb = () => lb.classList.add("hidden");
+      lb.addEventListener("click", (e) => { if (e.target === lb || e.target.id === "btnCloseLightbox") closeLb(); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLb(); });
+    }
   }
 
   async function importLocalVideoFile(file, extraMeta) {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217p" />
+  <link rel="stylesheet" href="./style.css?v=20261217q" />
 </head>
 <body>
   <div class="app-shell">
@@ -785,6 +785,13 @@
     </div>
   </div>
 
+  <!-- Sheet lightbox -->
+  <div id="sheetLightbox" class="sheet-lightbox hidden">
+    <button id="btnCloseLightbox" type="button" class="sheet-lightbox-close" title="关闭（Esc）">✕</button>
+    <img id="sheetLightboxImg" alt="抽帧拼图大图" />
+    <div class="sheet-lightbox-hint">点击空白处或按 Esc 关闭</div>
+  </div>
+
   <!-- Compress guide modal -->
   <div id="compressModal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -928,12 +935,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217p"></script>
-  <script src="./js/storage.js?v=20261217p"></script>
-  <script src="./js/proxy.js?v=20261217p"></script>
-  <script src="./js/ass-builder.js?v=20261217p"></script>
-  <script src="./js/scanner-canvas.js?v=20261217p"></script>
-  <script src="./js/ai-pipeline.js?v=20261217p"></script>
-  <script src="./js/app.js?v=20261217p"></script>
+  <script src="./js/catalog.js?v=20261217q"></script>
+  <script src="./js/storage.js?v=20261217q"></script>
+  <script src="./js/proxy.js?v=20261217q"></script>
+  <script src="./js/ass-builder.js?v=20261217q"></script>
+  <script src="./js/scanner-canvas.js?v=20261217q"></script>
+  <script src="./js/ai-pipeline.js?v=20261217q"></script>
+  <script src="./js/app.js?v=20261217q"></script>
 </body>
 </html>

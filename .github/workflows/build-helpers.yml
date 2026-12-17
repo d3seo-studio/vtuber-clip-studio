@@ -1,0 +1,32 @@
+name: Build helper exes
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "public/download-helper.py"
+      - "public/compress-helper.py"
+      - ".github/workflows/build-helpers.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build deps
+        run: pip install pyinstaller yt-dlp
+      - name: Build download helper exe
+        run: pyinstaller --onefile --console --name "VTuberClipStudio-DownloadHelper" --collect-all yt_dlp public/download-helper.py
+      - name: Build compress helper exe
+        run: pyinstaller --onefile --console --name "VTuberClipStudio-CompressHelper" public/compress-helper.py
+      - name: Publish to helpers release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view helpers --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create helpers --repo "$GITHUB_REPOSITORY" --title "本地小助手（免安装 Python）" --notes "下载助手与压制小助手的 Windows exe 版，双击即用，无需安装 Python。"
+          gh release upload helpers dist/VTuberClipStudio-DownloadHelper.exe dist/VTuberClipStudio-CompressHelper.exe --repo "$GITHUB_REPOSITORY" --clobber

@@ -230,11 +230,8 @@
 
     const clean = (w >= 40 && h >= 20) ? denoiseBinary(rawFill, w, h) : rawFill;
     let px = 0, topPx = 0, botPx = 0;
-    let minX = w, maxX = -1, minY = h, maxY = -1;
-    let darkVCount = 0, satCount = 0;
-    const satHues = [];
     const midY = h >> 1;
-
+    const rowCounts = new Int32Array(h);
     for (let y = 0; y < h; y++) {
       const row = y * w;
       for (let x = 0; x < w; x++) {
@@ -242,42 +239,85 @@
         if (!clean[idx]) continue;
         mask[idx] = 1;
         px += 1;
+        rowCounts[y] += 1;
         if (y < midY) topPx += 1;
         else botPx += 1;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (V[idx] < 90) darkVCount += 1;
-        if (S[idx] > 55) {
-          satCount += 1;
-          satHues.push(H[idx]);
+      }
+    }
+    // Density band: subtitle text is a concentrated horizontal band; stray
+    // mask pixels (avatar edges, game UI) elsewhere must not stretch the
+    // bbox or pollute colour stats. Find peak row, expand while rows stay
+    // dense (small gaps allowed for two-line subtitles).
+    let bandY0 = 0, bandY1 = h - 1, minX = w, maxX = -1;
+    let darkVCount = 0, satCount = 0, bandPx = 0;
+    const satHues = [];
+    if (px > 0) {
+      let peakY = 0;
+      for (let y = 1; y < h; y++) if (rowCounts[y] > rowCounts[peakY]) peakY = y;
+      const thr = Math.max(3, rowCounts[peakY] * 0.10);
+      const gapAllow = Math.max(2, Math.round(h * 0.02));
+      bandY0 = peakY; bandY1 = peakY;
+      let gap = 0;
+      for (let y = peakY - 1; y >= 0; y--) {
+        if (rowCounts[y] >= thr) { bandY0 = y; gap = 0; }
+        else if (++gap > gapAllow) break;
+      }
+      gap = 0;
+      for (let y = peakY + 1; y < h; y++) {
+        if (rowCounts[y] >= thr) { bandY1 = y; gap = 0; }
+        else if (++gap > gapAllow) break;
+      }
+      const colCounts = new Int32Array(w);
+      for (let y = bandY0; y <= bandY1; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          if (!clean[idx]) continue;
+          colCounts[x] += 1;
+          bandPx += 1;
+          if (V[idx] < 90) darkVCount += 1;
+          if (S[idx] > 75) { satCount += 1; satHues.push(H[idx]); }
         }
+      }
+      let peakX = 0;
+      for (let x = 1; x < w; x++) if (colCounts[x] > colCounts[peakX]) peakX = x;
+      const thrX = Math.max(2, colCounts[peakX] * 0.08);
+      const gapAllowX = Math.max(3, Math.round(w * 0.03));
+      minX = peakX; maxX = peakX;
+      gap = 0;
+      for (let x = peakX - 1; x >= 0; x--) {
+        if (colCounts[x] >= thrX) { minX = x; gap = 0; }
+        else if (++gap > gapAllowX) break;
+      }
+      gap = 0;
+      for (let x = peakX + 1; x < w; x++) {
+        if (colCounts[x] >= thrX) { maxX = x; gap = 0; }
+        else if (++gap > gapAllowX) break;
       }
     }
 
     // Exact port of local GPU `classify_color(fill_mask, hsv)`
     let color = "WHITE";
-    if (px >= Math.max(10, Math.round(total * 0.0002))) {
-      if (darkVCount / px > 0.55) {
+    if (bandPx >= Math.max(10, Math.round(total * 0.0002))) {
+      if (darkVCount / bandPx > 0.55) {
         color = "DARK";
-      } else if (satCount / px < 0.28 || !satHues.length) {
+      } else if (satCount / bandPx < 0.28 || !satHues.length) {
         color = "WHITE";
       } else {
         satHues.sort((a, b) => a - b);
         const medH = satHues[satHues.length >> 1];
-        if (medH <= 10 || medH >= 168) color = "RED";
+        if (medH <= 10 || medH >= 170) color = "RED";
         else if (medH <= 20) color = "ORANGE";
         else if (medH <= 42) color = "YELLOW";
         else if (medH <= 85) color = "GREEN";
         else if (medH <= 105) color = "CYAN";
-        else if (medH <= 135) color = "BLUE";
-        else if (medH <= 155) color = "PURPLE";
+        else if (medH <= 124) color = "BLUE";
+        else if (medH <= 150) color = "PURPLE";
         else color = "PINK";
       }
     }
 
-    const bboxLocal = maxX >= minX && maxY >= minY ? [minX, minY, maxX + 1, maxY + 1] : null;
+    const bboxLocal = px > 0 && maxX >= minX ? [minX, bandY0, maxX + 1, bandY1 + 1] : null;
     return { mask, px, fgCount: px, edgeCount: px, topPx, botPx, total, color, bboxLocal };
   }
 
@@ -689,9 +729,9 @@
           const twoLineThr = Math.max(6, Math.round(maskObj.total * 0.00048));
           if (maskObj.topPx > twoLineThr && maskObj.botPx > twoLineThr) cur.twoLineVotes += 1;
           if (cur.colors.length < 60) cur.colors.push(maskObj.color || "WHITE");
-          const curBb = maskBboxTo1080(maskObj, box, diffW, diffH);
-          if (bboxArea(curBb) >= bboxArea(cur.bbox)) cur.bbox = curBb;
           if (maskObj.px > cur.bestPx) {
+            const curBb = maskBboxTo1080(maskObj, box, diffW, diffH);
+            if (validBbox(curBb)) cur.bbox = curBb;
             cur.bestPx = maskObj.px;
             cur.bestCrop = makeCrop(box);
             cur.mask = maskObj.mask;

@@ -60,6 +60,126 @@
     return lum > 0.72 ? "#141414" : "#FFFFFF";
   }
 
+
+  // ---------------------------------------------------------------------------
+  // unifyColors: prototype lesson -- never render per-row free-form hex.
+  // Cluster chromatic pri_colors across the whole film by hue (circular
+  // delta-H <= 12 on the OpenCV 0..179 scale), snap each cluster to ONE fixed
+  // palette colour and rewrite every row in the cluster. Same speaker purple
+  // stays one purple all film. Span colours snap to the palette individually.
+  // ---------------------------------------------------------------------------
+  function hexToHsv(hex) {
+    const h = normalizeHexColor(hex);
+    if (!h) return null;
+    const r = parseInt(h.slice(1, 3), 16) / 255, g = parseInt(h.slice(3, 5), 16) / 255, b = parseInt(h.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let hue = 0;
+    if (d > 0) {
+      if (mx === r) hue = 60 * (((g - b) / d) % 6);
+      else if (mx === g) hue = 60 * ((b - r) / d + 2);
+      else hue = 60 * ((r - g) / d + 4);
+    }
+    if (hue < 0) hue += 360;
+    return { h: hue / 2, s: mx ? (d / mx) * 255 : 0, v: mx * 255 };
+  }
+  function paletteKeyForHsv(hsv) {
+    if (!hsv) return "WHITE";
+    if (hsv.v < 95 || (hsv.v < 130 && hsv.s < 90)) return "DARK";
+    if (hsv.s < 55) return "WHITE";
+    const h = hsv.h;
+    if (h <= 10 || h >= 170) return "RED";
+    if (h <= 20) return "ORANGE";
+    if (h <= 42) return "YELLOW";
+    if (h <= 85) return "GREEN";
+    if (h <= 105) return "CYAN";
+    if (h <= 124) return "BLUE";
+    if (h <= 150) return "PURPLE";
+    return "PINK";
+  }
+  function snapColorToPalette(hex) {
+    const pal = palette();
+    const key = paletteKeyForHsv(hexToHsv(hex));
+    const entry = pal[key] || DEFAULT_PALETTE[key] || DEFAULT_PALETTE.WHITE;
+    return { key, color: entry[0], outline: entry[1] };
+  }
+  function unifyColors(items) {
+    const list = items || [];
+    const chromatic = [];
+    for (const it of list) {
+      if (!it || it.custom_pri) continue;
+      const pri = normalizeHexColor(it.pri_color);
+      if (!pri) continue;
+      const hsv = hexToHsv(pri);
+      if (!hsv) continue;
+      if (hsv.s < 55 || hsv.v < 95 || (hsv.v < 130 && hsv.s < 90)) {
+        const snap = snapColorToPalette(pri);
+        it.pri_color = snap.color; it.out_color = snap.outline;
+        const suffix = /_(2L|BIG)$/.test(String(it.style || "")) ? String(it.style).match(/_(2L|BIG)$/)[0] : "_1L";
+        it.style = snap.key + suffix;
+      } else chromatic.push({ it, h: hsv.h });
+    }
+    chromatic.sort((a, b) => a.h - b.h);
+    const clusters = [];
+    for (const c of chromatic) {
+      let best = null, bestDist = 1e9;
+      for (const cl of clusters) {
+        const med = cl.hues.slice().sort((a, b) => a - b)[cl.hues.length >> 1];
+        let dist = Math.abs(c.h - med); dist = Math.min(dist, 180 - dist);
+        if (dist < bestDist) { bestDist = dist; best = cl; }
+      }
+      if (best && bestDist <= 12) { best.rows.push(c); best.hues.push(c.h); }
+      else clusters.push({ rows: [c], hues: [c.h] });
+    }
+    // Merge wrap-around clusters (red hues near 0 and 179).
+    if (clusters.length >= 2) {
+      const first = clusters[0], last = clusters[clusters.length - 1];
+      const medF = first.hues.slice().sort((a, b) => a - b)[first.hues.length >> 1];
+      const medL = last.hues.slice().sort((a, b) => a - b)[last.hues.length >> 1];
+      if (180 - Math.abs(medL - medF) <= 12) {
+        first.rows.push(...last.rows); first.hues.push(...last.hues.map((h) => h - 180));
+        clusters.pop();
+      }
+    }
+    // Outlier rows drifted far (blue/pink fringe of a purple speaker) form
+    // tiny clusters; fold a small cluster into a much larger neighbour
+    // within delta-H 24 instead of letting a few rows keep a stray colour.
+    for (let i = clusters.length - 1; i >= 0; i--) {
+      const cl = clusters[i];
+      const medC = cl.hues.slice().sort((a, b) => a - b)[cl.hues.length >> 1];
+      let target = null, targetDist = 1e9;
+      clusters.forEach((other, j) => {
+        if (j === i || other.rows.length < cl.rows.length * 3) return;
+        const medO = other.hues.slice().sort((a, b) => a - b)[other.hues.length >> 1];
+        let dist = Math.abs(medC - medO); dist = Math.min(dist, 180 - dist);
+        if (dist < targetDist) { targetDist = dist; target = other; }
+      });
+      if (target && targetDist <= 24) {
+        target.rows.push(...cl.rows); target.hues.push(...cl.hues);
+        clusters.splice(i, 1);
+      }
+    }
+    for (const cl of clusters) {
+      const med = cl.hues.slice().sort((a, b) => a - b)[cl.hues.length >> 1];
+      const key = paletteKeyForHsv({ h: ((med % 180) + 180) % 180, s: 200, v: 200 });
+      const pal = palette();
+      const entry = pal[key] || DEFAULT_PALETTE[key] || DEFAULT_PALETTE.WHITE;
+      for (const c of cl.rows) {
+        c.it.pri_color = entry[0]; c.it.out_color = entry[1];
+        const suffix = /_(2L|BIG)$/.test(String(c.it.style || "")) ? String(c.it.style).match(/_(2L|BIG)$/)[0] : "_1L";
+        c.it.style = key + suffix;
+      }
+    }
+    for (const it of list) {
+      if (!it || !Array.isArray(it.spans)) continue;
+      it.spans = it.spans.map((sp) => {
+        const snap = snapColorToPalette(sp && (sp.color || sp.pri_color));
+        return { text: String((sp && sp.text) || ""), color: snap.color, outline: snap.outline };
+      });
+      if (new Set(it.spans.map((s) => s.color)).size < 2) delete it.spans;
+    }
+    return list;
+  }
+
   function normalizeSpans(item) {
     const it = item || {};
     if (!Array.isArray(it.spans) || it.spans.length < 2) return null;
@@ -196,14 +316,17 @@
     const bb = it.bbox;
     if (Array.isArray(bb) && bb.length === 4) {
       const [x0, y0, x1, y1] = bb.map(Number);
-      if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0) {
+      // Sanity: a bbox taller than 30% of the frame is mask noise (full-frame
+      // scan catching avatar/UI edges), not a subtitle. Fall back to the
+      // fixed MarginV preset instead of sticking to a bogus box.
+      if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0 && (y1 - y0) <= 324) {
         let cx = Math.round((x0 + x1) / 2);
         cx = Math.abs(cx - 960) <= 120 ? 960 : Math.max(180, Math.min(1740, cx));
         if (y0 < 120) {
-          const py = Math.min(1020, Math.round(y1 + 12));
+          const py = Math.min(1020, Math.round(y1 + 16));
           return { tag: `\\an8\\pos(${cx},${py})`, px: cx, py, an: 8, auto: true };
         }
-        const py = Math.round(y0 - 12);
+        const py = Math.round(y0 - 16);
         return { tag: `\\an2\\pos(${cx},${py})`, px: cx, py, an: 2, auto: true };
       }
     }
@@ -266,6 +389,7 @@
   // ---------------------------------------------------------------------------
   function buildAssContent(subs, subCfg, title) {
     const cfg = applyModeGate(subCfg || {});
+    if (isVisionMode(cfg.ocr_mode)) unifyColors(subs || []);
     const pal = palette();
     const fontName = cfg.font_name || "Noto Sans SC Black";
     const playResX = Math.trunc(Number(cfg.play_res_x || 1920)) || 1920;
@@ -503,6 +627,8 @@
     buildAssContent,
     buildSrtContent,
     layoutActiveSubs,
+    unifyColors,
+    snapColorToPalette,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = AssBuilder;

@@ -707,11 +707,11 @@ rec(m2.length === 1 && m2[0].warning === "" && m2[0].zh === "啊", "mergeDuplica
 
 // (e) computeAutoPos：贴合原字幕正上方，手拖 custom_pos 最高优先
 const pLow = A.computeAutoPos({ bbox: [100, 700, 800, 760] }, { auto_follow_pos: true });
-rec(pLow.tag === "\\an2\\pos(450,688)" && pLow.auto === true, "computeAutoPos 贴合原字幕正上方留12px", pLow.tag);
+rec(pLow.tag === "\\an2\\pos(450,684)" && pLow.auto === true, "computeAutoPos 贴合原字幕正上方留16px", pLow.tag);
 const pSnap = A.computeAutoPos({ bbox: [700, 800, 1300, 880] }, { auto_follow_pos: true });
-rec(pSnap.px === 960 && pSnap.py === 788, "computeAutoPos 中心±120吸附960", pSnap.tag);
+rec(pSnap.px === 960 && pSnap.py === 784, "computeAutoPos 中心±120吸附960", pSnap.tag);
 const pTop = A.computeAutoPos({ bbox: [100, 40, 800, 100] }, { auto_follow_pos: true });
-rec(pTop.tag === "\\an8\\pos(450,112)", "computeAutoPos 顶部 bbox 切到正下方 \\an8\\pos", pTop.tag);
+rec(pTop.tag === "\\an8\\pos(450,116)", "computeAutoPos 顶部 bbox 切到正下方 \\an8\\pos", pTop.tag);
 const pOff = A.computeAutoPos({ bbox: [100, 700, 800, 760] }, { auto_follow_pos: false });
 rec(pOff.tag === "" && pOff.px === null, "computeAutoPos 关闭贴合时固定底部", pOff.tag);
 const pCustom = A.computeAutoPos({ custom_pos: [600, 500], bbox: [100, 700, 800, 760] }, { auto_follow_pos: false });
@@ -753,10 +753,10 @@ const dialogues = lines.filter(l => l.startsWith("Dialogue: "));
 rec(ass.includes("[Script Info]") && ass.includes("PlayResX: 1920") && ass.includes("PlayResY: 1080"), "ASS 头部与 1920x1080 分辨率");
 rec(styles.length === 48, "48 条 Style（16 配色 × 3 档：1L/2L/BIG）", "实际=" + styles.length);
 rec(dialogues.length === 3, "空 zh 行不输出 Dialogue", "实际=" + dialogues.length);
-rec(dialogues[0].includes("\\an2\\pos(450,688)") && dialogues[0].includes("\\fs56"), "第 1 行贴合原字幕上方+字号小一号\\fs56", dialogues[0].slice(0, 140));
+rec(dialogues[0].includes("\\an2\\pos(450,684)") && dialogues[0].includes("\\fs56"), "第 1 行贴合原字幕上方+字号小一号\\fs56", dialogues[0].slice(0, 140));
 rec(!ass.includes("\\fnYouYuan") && !ass.includes("\\fnSimSun"), "默认统一粗黑体不输出幼圆/宋体");
 rec(dialogues[1].includes("{\\fnSimHei"), "第 2 行手选 SimHei 字体覆写", dialogues[1].slice(0, 120));
-rec(dialogues[1].includes("\\pos(450,596)"), "第 2 行同屏 92px 防重叠错开", dialogues[1].slice(0, 140));
+rec(dialogues[1].includes("\\pos(450,592)"), "第 2 行同屏 92px 防重叠错开", dialogues[1].slice(0, 140));
 rec(dialogues[2].includes("\\c&H000000FF") && dialogues[2].includes("\\3c&H0000FF00") && dialogues[2].includes("\\fs80"), "自定义字色/描边/字号覆写", dialogues[2].slice(0, 120));
 rec(dialogues[2].includes("\\N"), "超 22 字自动折行输出 \\N");
 rec(dialogues[0].includes("Dialogue: 0,0:00:00.00,0:00:05.00,WHITE_1L,,0,0,0,,"), "Dialogue 时间与样式格式正确", dialogues[0].slice(0, 70));
@@ -782,15 +782,15 @@ const assColor = A.buildAssContent([
   { id: 2, start: 3, end: 5, zh: "黄字句", style: "WHITE_1L", pri_color: "#FFE45C" }
 ], { font_name: "Noto Sans SC Black", ocr_mode: "vision_api" });
 const dColor = assColor.split("\n").filter(l => l.startsWith("Dialogue: "));
-rec(dColor[0].includes("{\\c&H00FFFFFF\\3c&H00141414}前半句{\\c&H003828B4\\3c&H00FFFFFF}后半句") && dColor[0].includes("\\an2\\pos(960,788)") && dColor[0].includes("\\fs56"), "多色句分段\\c/\\3c+贴合+小字号", dColor[0]);
+rec(dColor[0].includes("{\\c&H00FFFFFF\\3c&H00141414}前半句{\\c&H001818D8\\3c&H00FFFFFF}后半句") && dColor[0].includes("\\an2\\pos(960,784)") && dColor[0].includes("\\fs56"), "多色句分段\\c/\\3c+贴合+小字号", dColor[0]);
 rec(dColor[1].includes("\\c&H005CE4FF") && dColor[1].includes("\\3c&H00141414"), "单色 pri_color 输出且黄字配黑边", dColor[1]);
 // layoutActiveSubs：无 custom_pos 默认底部，custom_pos 才定位，且模式门控字体
 const layDefault = A.layoutActiveSubs([
   { id: 1, style: "WHITE_1L", bbox: [100, 700, 800, 760], font_style: "round" },
   { id: 2, style: "WHITE_1L", bbox: [100, 700, 800, 760] }
 ], { mv1: 165, mv2: 315, mv_big: 230, auto_follow_pos: true, auto_match_font: true, font_round: "YouYuan", ocr_mode: "vision_api" });
-rec(layDefault[0].posMode === "auto" && layDefault[0].py === 688 && layDefault[0].fontSize === 56, "layoutActiveSubs 贴合上方688+小字号56", JSON.stringify(layDefault[0]));
-rec(layDefault[1].py === 688 - 92, "layoutActiveSubs 同屏多轨按 92px 错开", String(layDefault[1].py));
+rec(layDefault[0].posMode === "auto" && layDefault[0].py === 684 && layDefault[0].fontSize === 56, "layoutActiveSubs 贴合上方684+小字号56", JSON.stringify(layDefault[0]));
+rec(layDefault[1].py === 684 - 92, "layoutActiveSubs 同屏多轨按 92px 错开", String(layDefault[1].py));
 rec(layDefault[0].font === "", "layoutActiveSubs 默认统一粗黑体");
 const layCustom = A.layoutActiveSubs([{ id: 1, style: "WHITE_1L", custom_pos: [600, 500] }], { mv1: 165, mv2: 315, mv_big: 230 });
 rec(layCustom[0].posMode === "custom" && layCustom[0].cx === 600 && layCustom[0].py === 500, "layoutActiveSubs custom_pos 定位生效");
@@ -1097,7 +1097,7 @@ def check_compliance():
     # README / MUSE_DEPLOY 双版本文档校验
     readme_checks = [
         ("在线网页轻量版" in readme and "本地 GPU 完整版" in readme, "README 同时介绍网页轻量版与本地 GPU 完整版"),
-        ("VTuber-Clip-Studio-v0.1.5.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
+        ("VTuber-Clip-Studio-v0.1.6.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
         ("11 分钟" in readme and "660" in readme, "README 说明网页版 11 分钟（660 秒）硬锁"),
         ("一键安装依赖.bat" in readme and "启动_ClipStudio.pyw" in readme, "README 说明本地版 Windows 解压即用启动方式"),
         ("h264_nvenc" in readme and "output_zh.mp4" in readme and "压制前验 4 帧" in readme, "README 说明本地版 NVENC 压制与压制前验 4 帧"),

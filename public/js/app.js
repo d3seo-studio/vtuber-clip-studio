@@ -1131,6 +1131,7 @@
       if (state.syncModeUi) state.syncModeUi();
     }
     state.currentSubs = (await S.loadSubs(pid)) || [];
+    if (A.unifyColors) A.unifyColors(state.currentSubs);
     state.pendingRecheck = await S.loadRecheckPending(pid);
     if (state.pendingRecheck && !state.pendingRecheck.reviewed_ids) {
       state.pendingRecheck = null;

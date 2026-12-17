@@ -608,7 +608,7 @@
         <!-- Bilibili login cookie card -->
         <div class="surface-card" id="biliCookieCard" style="margin-bottom:14px;border-color:var(--border-gold)">
           <div class="card-head">
-            <h3>🅱️ B 站登录 Cookie 配置（防撞车查重专用）</h3>
+            <h3>🅱️ B 站防撞车配置（推荐装助手脚本，免填 Cookie）</h3>
             <span class="pw-badge">仅存浏览器 localStorage · 不写仓库不落日志</span>
           </div>
           <div class="form-grid-2">
@@ -630,7 +630,13 @@
             </div>
             <div>
               <div class="guide-box" style="margin-top:0;border-color:var(--border-gold)">
-                <div class="guide-h" style="color:var(--gold)">📖 大白话 3 步：用 F12 拿到 SESSDATA</div>
+                <div class="guide-h" style="color:var(--gold)">⭐ 推荐：装「B站防撞车助手」油猴脚本（免填 Cookie）</div>
+                <ol style="margin:0 0 10px;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
+                  <li>浏览器先装 <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener" style="color:var(--gold)">Tampermonkey（油猴）</a> 扩展；</li>
+                  <li>点 <a href="/bili-helper.user.js" target="_blank" rel="noopener" style="color:var(--gold)">安装 B站防撞车助手脚本</a>，在油猴页面点「安装」；</li>
+                  <li>刷新本页，点左边「🧪 测试 B 站登录态」看到你的昵称即成功。查重走你自己的网络和浏览器登录态，<strong>网页看不到你的 Cookie，也不用再粘 SESSDATA</strong>。没装脚本时，每张卡片上有「🔍 去B站搜同名」可手动查重。</li>
+                </ol>
+                <div class="guide-h" style="color:var(--gold)">📖 备选：用 F12 拿到 SESSDATA 手动填（服务器 IP 被 B 站风控时可能无效）</div>
                 <ol style="margin:0;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
                   <li>用电脑浏览器打开 <code>bilibili.com</code> 并登录你的 B 站账号；</li>
                   <li>按键盘 <kbd class="pw-kbd">F12</kbd> 打开开发者工具 → 顶部选 <code>Application（应用）</code> → 左侧 <code>Storage → Cookies → https://www.bilibili.com</code>；</li>

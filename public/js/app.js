@@ -275,7 +275,7 @@
       : realIdHits.length ? `<span class="tag red">🔴 B站已有熟肉</span>`
       : srcHits.length ? `<span class="tag yellow">🟡 B站有同场切片</span>`
       : (c.bili_check_error || (c.bili_check_code && c.bili_check_code !== 0))
-        ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站接口受限，请配置 B 站 Cookie 后重试")}">⚠️ 未查重(${escapeHtml(String(c.bili_check_code || "受限"))}需Cookie)</span>`
+        ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站接口受限，请配置 B 站 Cookie 后重试")}">⚠️ 未查重(${escapeHtml(String(c.bili_check_code || "受限"))}需助手脚本)</span>`
       : `<span class="tag green">🟢 B站还没人做</span>`;
     if (c.ai_status === "own") biliBadge = `<span class="tag pw-pill-purple">🟣 我自己发过</span>`;
     else if (c.ai_status === "red" && !ownHit) biliBadge = `<span class="tag red">🔴 B站已有熟肉</span>`;
@@ -297,6 +297,7 @@
           <div class="clip-actions">
             <button class="btn primary btn-pick" data-id="${escapeAttr(c.id || "")}" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" data-ch="${escapeAttr(c.channel || "")}">✂️ 一键开烤</button>
             <button class="btn btn-check-hit" data-id="${escapeAttr(c.id || "")}">🛡️ 一键防撞车</button>
+            <a class="btn" href="https://search.bilibili.com/all?keyword=${escapeAttr(encodeURIComponent(c.title || c.id || ""))}" target="_blank" rel="noopener" style="text-decoration:none" title="手动查重兜底：在 B 站搜索同名标题">🔍 去B站搜同名</a>
             <a class="btn" href="${escapeAttr(c.url || "#")}" target="_blank" rel="noopener" style="text-decoration:none">↗ 油管</a>
             ${hitUrl ? `<a class="btn" href="${escapeAttr(hitUrl)}" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(240,180,41,0.45);color:var(--yellow)" title="${escapeAttr(firstHit.bvid || "")}">🔗 看撞车稿件</a>` : ""}
           </div>

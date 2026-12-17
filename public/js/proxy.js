@@ -246,8 +246,55 @@
     return c ? { "X-Bili-Cookie": c } : {};
   }
 
+
+  // Bilibili helper bridge (Tampermonkey userscript): requests run in the
+  // user's own browser with their Bilibili login; the page never sees cookies.
+  // Falls back to the server /api/bili/* proxy when no helper is installed.
+  let biliHelperPromise = null;
+  function biliHelperRequest(action, fields, timeoutMs) {
+    if (typeof window === "undefined" || !window.addEventListener || !window.postMessage) {
+      return Promise.reject(new Error("no window"));
+    }
+    return new Promise((resolve, reject) => {
+      const id = `vcs-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        reject(new Error("helper timeout"));
+      }, timeoutMs || 15000);
+      function onMsg(event) {
+        if (event.source !== window) return;
+        const msg = event.data;
+        if (!msg || msg.type !== "vcs-bili-response" || msg.id !== id) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(msg.payload);
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage(Object.assign({ type: "vcs-bili-request", id, action }, fields || {}), window.location.origin);
+    });
+  }
+  function biliHelperAvailable() {
+    if (!biliHelperPromise) {
+      biliHelperPromise = biliHelperRequest("ping", {}, 800)
+        .then((r) => Boolean(r && r.helper))
+        .catch(() => false);
+    }
+    return biliHelperPromise;
+  }
+  async function biliViaHelperOrServer(action, fields, serverFn) {
+    if (await biliHelperAvailable()) {
+      try {
+        return await biliHelperRequest(action, fields, 20000);
+      } catch (_) {
+        biliHelperPromise = null;
+      }
+    }
+    return serverFn();
+  }
+
   async function biliNav(cookie) {
-    return proxyFetch("/api/bili/nav", { method: "GET", headers: biliHeaders(cookie) });
+    return biliViaHelperOrServer("nav", {}, () =>
+      proxyFetch("/api/bili/nav", { method: "GET", headers: biliHeaders(cookie) }));
   }
 
   async function biliSearch(keyword, opts) {
@@ -257,20 +304,26 @@
     if (o.page) params.set("page", String(o.page));
     if (o.pageSize) params.set("page_size", String(o.pageSize));
     if (o.order) params.set("order", String(o.order));
-    return proxyFetch(`/api/bili/search?${params.toString()}`, {
+    return biliViaHelperOrServer("search", {
+      keyword: String(keyword || ""),
+      page: o.page || 1,
+      page_size: o.pageSize || 10,
+      order: o.order || "totalrank",
+    }, () => proxyFetch(`/api/bili/search?${params.toString()}`, {
       method: "GET",
       headers: biliHeaders(o.cookie),
-    });
+    }));
   }
 
   async function biliView(bvid, opts) {
     const o = opts || {};
     const params = new URLSearchParams();
     params.set("bvid", String(bvid || ""));
-    return proxyFetch(`/api/bili/view?${params.toString()}`, {
-      method: "GET",
-      headers: biliHeaders(o.cookie),
-    });
+    return biliViaHelperOrServer("view", { bvid: String(bvid || "") }, () =>
+      proxyFetch(`/api/bili/view?${params.toString()}`, {
+        method: "GET",
+        headers: biliHeaders(o.cookie),
+      }));
   }
 
   // ---------------------------------------------------------------------------

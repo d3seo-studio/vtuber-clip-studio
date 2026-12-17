@@ -546,7 +546,7 @@
     const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
     if (ping && ping.ok && helperOutdated(ping)) {
       if (el) el.textContent = "⚠️ 本地下载助手版本旧：请重新下载最新版助手并重启（旧版下载完无法自动导入工作台）";
-      if (showFeedback) showToast("⚠️ 下载助手版本旧", "请点「⬇️ 下载本地助手」更新到 v1.2.0 后重启助手", { duration: 4200 });
+      if (showFeedback) showToast("⚠️ 下载助手版本旧", "请点「⬇️ 下载本地助手」更新到最新版「下载压制助手」后重启", { duration: 4200 });
       return false;
     }
     if (ping && ping.ok) {
@@ -586,7 +586,7 @@
       return;
     }
     if (helperOutdated(ping)) {
-      setDlModalProgress(0, "⚠️ 本地下载助手版本旧", "旧版助手下载完无法自动导入工作台。请先关闭旧助手，重新下载最新版（v1.2.0）运行后再点重新下载。");
+      setDlModalProgress(0, "⚠️ 本地下载助手版本旧", "旧版助手下载完无法自动导入工作台。请先关闭旧助手，重新下载最新版「下载压制助手」运行后再点重新下载。");
       if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
       return;
     }
@@ -2921,9 +2921,91 @@
     };
     if ($("#btnExportAss")) $("#btnExportAss").onclick = exportAss;
     if ($("#btnExportSrt")) $("#btnExportSrt").onclick = exportSrt;
-    if ($("#btnGoCompress")) $("#btnGoCompress").onclick = () => { const m = $("#compressModal"); if (m) m.classList.remove("hidden"); };
+    // ---- Compress in-page via 下载压制助手 (with reconnect) ----
+    let compressVideoFile = null, compressAssFile = null, compressPollTimer = null;
+    function setCompressProgress(pct, text) {
+      if ($("#compressProgWrap")) $("#compressProgWrap").classList.remove("hidden");
+      if ($("#compressFill")) $("#compressFill").style.width = Math.max(0, Math.min(100, pct)) + "%";
+      if ($("#compressPct")) $("#compressPct").textContent = Math.round(pct) + "%";
+      if ($("#compressStatus") && text) $("#compressStatus").textContent = text;
+    }
+    function refreshCompressBtn() {
+      if ($("#btnStartCompress")) $("#btnStartCompress").disabled = !(compressVideoFile && compressAssFile);
+      if ($("#compressVideoName")) $("#compressVideoName").textContent = compressVideoFile ? compressVideoFile.name : "";
+      if ($("#compressAssName")) $("#compressAssName").textContent = compressAssFile ? compressAssFile.name : "";
+    }
+    function bindCompressDrop(zoneSel, inputSel, setter) {
+      const zone = $(zoneSel), input = $(inputSel);
+      if (!zone || !input) return;
+      zone.onclick = () => input.click();
+      input.onchange = () => { if (input.files[0]) { setter(input.files[0]); refreshCompressBtn(); } };
+      zone.ondragover = (e) => { e.preventDefault(); };
+      zone.ondrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { setter(f); refreshCompressBtn(); } };
+    }
+    bindCompressDrop("#compressDropVideo", "#compressFileVideo", (f) => { compressVideoFile = f; });
+    bindCompressDrop("#compressDropAss", "#compressFileAss", (f) => { compressAssFile = f; });
+    async function pollCompress(jobId) {
+      let failures = 0;
+      const tick = async () => {
+        try {
+          const st = await P.compressStatus(jobId);
+          failures = 0;
+          setCompressProgress(st.progress || 0, st.message || "压制中…");
+          if (st.status === "done") {
+            localStorage.removeItem("vcs_compress_job");
+            setCompressProgress(100, "✅ 压制完成！");
+            const dl = $("#btnCompressDownload");
+            if (dl) { dl.href = P.compressDownloadUrl(jobId); dl.classList.remove("hidden"); }
+            if ($("#btnStartCompress")) $("#btnStartCompress").disabled = false;
+            return;
+          }
+          if (st.status === "error") {
+            localStorage.removeItem("vcs_compress_job");
+            setCompressProgress(0, "❌ " + (st.message || "压制失败"));
+            if ($("#btnStartCompress")) $("#btnStartCompress").disabled = false;
+            return;
+          }
+        } catch (_) {
+          failures += 1;
+          // 防挂断：助手暂时连不上不放弃，持续重连（最多约 5 分钟）
+          setCompressProgress($("#compressFill") ? parseFloat($("#compressFill").style.width) || 0 : 0,
+            `与助手连接中断，正在重连…（${failures}）压制在后台继续，不用关弹窗`);
+          if (failures > 300) { setCompressProgress(0, "❌ 长时间连不上助手，请确认助手窗口还开着，再重新打开本弹窗接上进度"); return; }
+        }
+        compressPollTimer = setTimeout(tick, 1000);
+      };
+      tick();
+    }
+    async function openCompressModal() {
+      const m = $("#compressModal"); if (m) m.classList.remove("hidden");
+      const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
+      const el = $("#compressHelperStatus");
+      if (el) el.textContent = ping && ping.ok
+        ? (ping.ffmpeg ? `✅ 助手已连接（v${ping.version}），FFmpeg 就绪` : `⚠️ 助手已连接（v${ping.version}），但没检测到 FFmpeg`)
+        : "未检测到助手：下载后双击运行，保持窗口开着";
+      // 接上未完成的压制任务
+      const savedJob = localStorage.getItem("vcs_compress_job");
+      if (savedJob && ping && ping.ok) pollCompress(savedJob);
+    }
+    if ($("#btnGoCompress")) $("#btnGoCompress").onclick = openCompressModal;
     if ($("#btnCloseCompress")) $("#btnCloseCompress").onclick = () => { const m = $("#compressModal"); if (m) m.classList.add("hidden"); };
     if ($("#compressModal")) $("#compressModal").addEventListener("click", (e) => { if (e.target && e.target.id === "compressModal") e.target.classList.add("hidden"); });
+    if ($("#btnStartCompress")) $("#btnStartCompress").onclick = async () => {
+      if (!compressVideoFile || !compressAssFile) return;
+      $("#btnStartCompress").disabled = true;
+      if ($("#btnCompressDownload")) $("#btnCompressDownload").classList.add("hidden");
+      try {
+        setCompressProgress(2, "正在把文件交给本机助手…");
+        const vp = await P.compressUpload(compressVideoFile, "video");
+        const ap = await P.compressUpload(compressAssFile, "ass");
+        const started = await P.compressStart(vp, ap);
+        localStorage.setItem("vcs_compress_job", started.job_id);
+        pollCompress(started.job_id);
+      } catch (e) {
+        setCompressProgress(0, "❌ " + (e.message || e) + "（确认助手已运行）");
+        $("#btnStartCompress").disabled = false;
+      }
+    };
     $$(".btn-copy-cmd").forEach((btn) => { btn.onclick = () => { const el = document.getElementById(btn.dataset.target); const txt = el ? el.textContent.trim() : ""; if (txt && navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast("📋 命令已复制", "粘贴到终端回车即可", { duration: 2400 })).catch(() => {}); }; });
     if ($("#btnVisionRecheck")) $("#btnVisionRecheck").onclick = doVisionRecheck;
     if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").onclick = doVisionRecheck;

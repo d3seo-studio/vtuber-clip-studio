@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217x" />
+  <link rel="stylesheet" href="./style.css?v=20261217y" />
 </head>
 <body>
   <div class="app-shell">
@@ -641,11 +641,11 @@
             <div class="helper-step-row helper-step-optional">
               <div class="helper-step-head">
                 <span class="step-pill optional">推荐 · 可选</span>
-                <strong>本地下载助手</strong>
-                <span class="muted small">点「✂️ 一键开烤」自动下载并导入工作台；不装也能直接拖入本地视频开烤</span>
+                <strong>下载压制助手</strong>
+                <span class="muted small">点「✂️ 一键开烤」自动下载并导入工作台，「🎬 去压制」在网页里直接压；不装也能直接拖入本地视频开烤</span>
               </div>
               <div class="helper-step-actions">
-                <a class="btn" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases/download/helpers/VTuberClipStudio-DownloadHelper.exe" style="text-decoration:none">⬇️ 下载本地助手</a>
+                <a class="btn" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases/download/helpers/VTuberClipStudio-DownloadHelper.exe" style="text-decoration:none">⬇️ 下载「下载压制助手」</a>
                 <button id="btnTestHelper" class="btn-mini">🔌 检测连接状态</button>
                 <span id="dlHelperStatus" class="muted small">未检测（运行助手后即可自动下载导入）</span>
               </div>
@@ -655,6 +655,15 @@
                 <button id="btnSaveDownloadDir" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)">💾 保存目录</button>
               </div>
               <div id="dlDirStatus" class="muted small" style="margin-top:4px">修改后会自动记住，并在下载前自动校验/创建该目录。</div>
+              <div class="helper-step-head" style="margin-top:12px">
+                <span class="step-pill optional">推荐 · 可选</span>
+                <strong>FFmpeg 压制工具</strong>
+                <span class="muted small">「🎬 去压制」要用它把字幕烧进视频，免费装一次就行</span>
+              </div>
+              <div class="helper-step-actions">
+                <a class="btn" href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer" style="text-decoration:none">⬇️ 去下载 FFmpeg</a>
+                <span class="muted small">下 essentials 版，解压后把 bin 加入系统 PATH，或把 ffmpeg.exe 放到助手同一文件夹，再重启助手</span>
+              </div>
             </div>
           </div>
         </div>
@@ -806,25 +815,35 @@
       </div>
       <div class="modal-body">
         <div class="notice-block">
-          <div class="notice-title">怎么用？拖进去一拼就好</div>
-          <p>① 下载下面的<strong>本地压制小助手</strong>，双击运行，会自动打开一个本地页面；② 在工作台点「⬇️ 导出 .ass」；③ 把<strong>原视频</strong>和 <strong>.ass 字幕</strong>拖进小助手页面，点「开始压制」，等进度条走完点「下载成品」就行。不用敲任何命令。</p>
+          <div class="notice-title">拖进来，在网页里直接压</div>
+          <p>需要先运行<strong>下载压制助手</strong>（和下载是同一个，双击运行保持窗口开着）。把<strong>原视频</strong>和导出的 <strong>.ass 字幕</strong>拖进来点开始，进度就在这里看；中途关掉弹窗/刷新页面也没事，重新打开会自动接上进度。</p>
           <div class="helper-step-actions" style="margin:10px 0 4px">
-            <a class="btn primary" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases/download/helpers/VTuberClipStudio-CompressHelper.exe" style="text-decoration:none">⬇️ 下载本地压制小助手</a>
+            <a class="btn primary" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases/download/helpers/VTuberClipStudio-DownloadHelper.exe" style="text-decoration:none">⬇️ 下载「下载压制助手」</a>
+            <span id="compressHelperStatus" class="muted small">助手状态检测中…</span>
           </div>
+        </div>
+        <div id="compressDropVideo" class="dl-drop-zone" style="margin-bottom:10px">🎞️ <b>拖入原视频</b>（或点击选择）<div id="compressVideoName" class="muted small"></div></div>
+        <div id="compressDropAss" class="dl-drop-zone" style="margin-bottom:10px">💬 <b>拖入 .ass 字幕</b>（或点击选择）<div id="compressAssName" class="muted small"></div></div>
+        <input id="compressFileVideo" type="file" accept="video/*,.mp4,.mkv,.webm,.mov" style="display:none" />
+        <input id="compressFileAss" type="file" accept=".ass,.srt" style="display:none" />
+        <div id="compressProgWrap" class="notice-block hidden">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong id="compressStatus" style="color:var(--gold)">准备压制…</strong>
+            <span id="compressPct" class="job-pct">0%</span>
+          </div>
+          <div class="prog-track"><div id="compressFill" class="prog-fill" style="width:0%"></div></div>
         </div>
         <div class="notice-block">
           <div class="notice-title">第一次用需要 FFmpeg（免费，一次就行）</div>
-          <p>小助手靠 FFmpeg 压制。没装的话去 <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer">gyan.dev/ffmpeg/builds</a> 下载 essentials 版，解压后把 <code>bin</code> 文件夹加入系统 PATH，或把 <code>ffmpeg.exe</code> 放到小助手同一文件夹。装没装小助手页面会直接告诉你。</p>
-        </div>
-        <div class="notice-block">
-          <div class="notice-title">小提示</div>
-          <p>有 NVIDIA 显卡会自动用显卡压，快很多；没有就用 CPU。有字幕字体不对/变方框，先把字幕里用的字体装到系统里再压。嫌麻烦也可以用本地 GPU 完整版，里面有一键压制。</p>
+          <p>压制靠 FFmpeg。没装的话去 <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer">gyan.dev/ffmpeg/builds</a> 下载 essentials 版，解压后把 <code>bin</code> 文件夹加入系统 PATH，或把 <code>ffmpeg.exe</code> 放到助手同一文件夹，然后重启助手。有 NVIDIA 显卡会自动用显卡压，快很多。</p>
         </div>
       </div>
       <div class="modal-foot">
         <span class="muted small">压好的成品视频就可以自己上传了</span>
         <div class="btn-group">
-          <button id="btnCloseCompress" type="button" class="btn primary">知道了</button>
+          <a id="btnCompressDownload" class="btn hidden" href="#" style="text-decoration:none">⬇️ 下载成品视频</a>
+          <button id="btnStartCompress" type="button" class="btn primary" disabled>🎬 开始压制</button>
+          <button id="btnCloseCompress" type="button" class="btn">关闭</button>
         </div>
       </div>
     </div>
@@ -935,12 +954,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217x"></script>
-  <script src="./js/storage.js?v=20261217x"></script>
-  <script src="./js/proxy.js?v=20261217x"></script>
-  <script src="./js/ass-builder.js?v=20261217x"></script>
-  <script src="./js/scanner-canvas.js?v=20261217x"></script>
-  <script src="./js/ai-pipeline.js?v=20261217x"></script>
-  <script src="./js/app.js?v=20261217x"></script>
+  <script src="./js/catalog.js?v=20261217y"></script>
+  <script src="./js/storage.js?v=20261217y"></script>
+  <script src="./js/proxy.js?v=20261217y"></script>
+  <script src="./js/ass-builder.js?v=20261217y"></script>
+  <script src="./js/scanner-canvas.js?v=20261217y"></script>
+  <script src="./js/ai-pipeline.js?v=20261217y"></script>
+  <script src="./js/app.js?v=20261217y"></script>
 </body>
 </html>

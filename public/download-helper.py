@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""VTuber Clip Studio · 本地下载助手 v1.2.0
+"""VTuber Clip Studio · 下载压制助手 v2.0.0
 
 双击运行本脚本（或命令行运行 python download-helper.py），保持窗口开着。
 回到网页版点「✂️ 一键开烤」即可自动下载视频并直接导入熟肉工作台。
@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -21,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 PORT = 8766
-VERSION = "1.2.0"
+VERSION = "2.0.0"
 CONFIG_PATH = Path.home() / ".vtuber_clip_studio_helper.json"
 DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "VTuberClipStudio"
 
@@ -37,6 +38,8 @@ YT_ID_RE = re.compile(r"(?:v=|/shorts/|/live/|youtu\.be/)([A-Za-z0-9_-]{11})")
 INVALID_PATH_CHARS_RE = re.compile(r'[\x00-\x1f<>"|?*]')
 
 JOBS = {}
+COMPRESS_JOBS = {}
+COMPRESS_WORKDIR = Path(tempfile.mkdtemp(prefix="vcs-compress-"))
 CONFIG_LOCK = threading.Lock()
 
 
@@ -263,6 +266,57 @@ def run_download(job_id: str, url: str, title: str, target_dir: Path):
         return
 
 
+def find_ffmpeg():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    here = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+    for cand in (here / "ffmpeg.exe", here / "ffmpeg", here / "bin" / "ffmpeg.exe"):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def run_compress(job_id, video, ass):
+    job = COMPRESS_JOBS[job_id]
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        job.update(status="error", message="没检测到 FFmpeg，请先安装后重启助手")
+        return
+    out = COMPRESS_WORKDIR / (Path(video).stem + "_zh.mp4")
+    duration = 0
+    try:
+        probe = subprocess.run([ffmpeg, "-i", str(video)], capture_output=True, text=True, timeout=30).stderr
+        m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", probe)
+        if m:
+            duration = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    except Exception:
+        pass
+    ass_name = Path(ass).name
+    attempts = [
+        ("显卡压制中…", ["-c:v", "h264_nvenc", "-cq", "19", "-preset", "p5"]),
+        ("CPU 压制中…", ["-c:v", "libx264", "-crf", "18", "-preset", "medium"]),
+    ]
+    tail = []
+    for label, venc in attempts:
+        job.update(status="running", progress=1, message=label)
+        cmd = [ffmpeg, "-y", "-i", str(video), "-vf", f"subtitles={ass_name}", *venc, "-c:a", "copy", str(out)]
+        proc = subprocess.Popen(cmd, cwd=str(Path(ass).parent), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="ignore",
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+        for line in proc.stderr:
+            tail.append(line.strip())
+            m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
+            if m and duration:
+                t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+                job["progress"] = min(99, int(t / duration * 100))
+        proc.wait()
+        if proc.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+            job.update(status="done", progress=100, message="压制完成", output=str(out), filename=out.name)
+            return
+    job.update(status="error", message="压制失败：" + (tail[-1] if tail else "未知错误"))
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -303,7 +357,8 @@ class Handler(BaseHTTPRequestHandler):
             cur_dir = get_download_dir()
             return self._send_json(200, {
                 "ok": True,
-                "helper": "vcs-download",
+                "helper": "vcs-download-compress",
+                "ffmpeg": bool(find_ffmpeg()),
                 "version": VERSION,
                 "download_dir": str(cur_dir),
                 "default_dir": str(DEFAULT_DOWNLOAD_DIR.resolve()),
@@ -356,11 +411,58 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return
 
+        if path == "/compress/status":
+            job_id = (parse_qs(parsed.query).get("id") or [""])[0]
+            job = COMPRESS_JOBS.get(job_id)
+            if not job:
+                return self._send_json(404, {"ok": False, "message": "压制任务不存在"})
+            return self._send_json(200, {"ok": True, **{k: v for k, v in job.items() if k != "output"}})
+
+        if path == "/compress/download":
+            if not self._origin_ok():
+                return self._send_json(403, {"ok": False, "message": "来源不允许"})
+            job_id = (parse_qs(parsed.query).get("id") or [""])[0]
+            job = COMPRESS_JOBS.get(job_id)
+            fp = Path((job or {}).get("output") or "")
+            if not job or job.get("status") != "done" or not fp.is_file():
+                return self._send_json(404, {"ok": False, "message": "成品还没就绪"})
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(fp.stat().st_size))
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(fp.name)}")
+            self.end_headers()
+            try:
+                with fp.open("rb") as f:
+                    while True:
+                        chunk = f.read(256 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
         return self._send_json(404, {"ok": False, "message": "未找到接口"})
 
     def do_POST(self):
         if not self._origin_ok():
             return self._send_json(403, {"ok": False, "message": "来源不允许"})
+        parsed0 = urlparse(self.path)
+        if parsed0.path == "/compress/upload":
+            qs = parse_qs(parsed0.query)
+            kind = (qs.get("kind") or ["file"])[0]
+            name = Path((qs.get("name") or ["file"])[0]).name or "file"
+            dest = COMPRESS_WORKDIR / f"{kind}_{uuid.uuid4().hex[:8]}_{name}"
+            remaining = int(self.headers.get("Content-Length") or 0)
+            with dest.open("wb") as f:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    remaining -= len(chunk)
+            return self._send_json(200, {"ok": True, "path": str(dest)})
         try:
             length = int(self.headers.get("Content-Length") or 0)
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
@@ -417,6 +519,17 @@ class Handler(BaseHTTPRequestHandler):
                 "download_dir": str(target_dir),
             })
 
+        if path == "/compress/start":
+            video, ass = str(data.get("video") or ""), str(data.get("ass") or "")
+            if not Path(video).is_file() or not Path(ass).is_file():
+                return self._send_json(400, {"ok": False, "message": "视频或字幕文件不存在，请重新拖入"})
+            if any(j.get("status") == "running" for j in COMPRESS_JOBS.values()):
+                return self._send_json(409, {"ok": False, "message": "正在压制中，请等它完成"})
+            job_id = uuid.uuid4().hex[:12]
+            COMPRESS_JOBS[job_id] = {"status": "running", "progress": 0, "message": "准备压制…", "created_at": time.time()}
+            threading.Thread(target=run_compress, args=(job_id, video, ass), daemon=True).start()
+            return self._send_json(200, {"ok": True, "job_id": job_id})
+
         return self._send_json(404, {"ok": False, "message": "未找到接口"})
 
 
@@ -427,7 +540,7 @@ if __name__ == "__main__":
         _ytdlp_main()
         sys.exit(0)
     print("=" * 56)
-    print(f"VTuber Clip Studio · 本地下载助手 v{VERSION}")
+    print(f"VTuber Clip Studio · 下载压制助手 v{VERSION}")
     print(f"当前保存目录：{get_download_dir()}")
     print("保持本窗口开着，回到网页版点「✂️ 一键开烤」即可自动下载并导入工作台。")
     print("按 Ctrl+C 可退出。")

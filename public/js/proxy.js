@@ -403,6 +403,33 @@
     if (!res.ok || !data.ok) throw new Error(data.message || `发起下载失败 (${res.status})`);
     return data;
   }
+  async function compressUpload(file, kind) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/compress/upload?kind=${kind}&name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || "文件交给助手失败");
+    return data.path;
+  }
+
+  async function compressStart(videoPath, assPath) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/compress/start`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ video: videoPath, ass: assPath }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || "压制启动失败");
+    return data;
+  }
+
+  async function compressStatus(jobId) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/compress/status?id=${encodeURIComponent(jobId)}`, { cache: "no-store" });
+    if (!res.ok) throw new Error("status " + res.status);
+    return res.json();
+  }
+
+  function compressDownloadUrl(jobId) {
+    return `${DOWNLOAD_HELPER_BASE}/compress/download?id=${encodeURIComponent(jobId)}`;
+  }
+
   async function downloadHelperStatus(jobId) {
     const res = await fetch(`${DOWNLOAD_HELPER_BASE}/status?id=${encodeURIComponent(jobId)}`);
     const data = await res.json().catch(() => ({}));
@@ -458,6 +485,10 @@
     downloadHelperSetConfig,
     downloadViaHelper,
     downloadHelperStatus,
+    compressUpload,
+    compressStart,
+    compressStatus,
+    compressDownloadUrl,
     downloadHelperFetchFile,
   };
 

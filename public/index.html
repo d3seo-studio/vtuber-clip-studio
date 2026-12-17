@@ -366,9 +366,12 @@
                 <button class="btn-mini" data-agency="VSPO!">VSPO!</button>
                 <button class="btn-mini" data-agency="NIJISANJI">NIJISANJI</button>
                 <button class="btn-mini" data-agency="NIJISANJI EN">NIJISANJI EN</button>
+                <button class="btn-mini" data-agency="自定义">自定义</button>
               </div>
               <div class="search-row">
                 <input id="catalogFilter" class="input" style="flex:1" placeholder="搜图鉴成员名..." />
+                <input id="ytResolveInput" class="input" style="flex:1.4" placeholder="输入自定义管人名、@handle 或 YouTube 频道链接..." />
+                <button id="btnResolveVtuber" class="btn primary">+ 添加/拉取追踪</button>
               </div>
             </div>
             <div id="catalogGrid" class="portrait-grid"></div>
@@ -559,14 +562,12 @@
             <input id="cfgDefModel" list="fetchedModelsList" class="input" style="flex:0.8;min-width:130px" placeholder="默认模型" />
             <button id="btnFetchModels" class="btn primary">🔍 连接并拉取模型</button>
           </div>
-          <div class="pw-toolbar-row" style="margin-top:10px">
-            <span class="muted small">请求路由：</span>
-            <select id="cfgProxyMode" class="select" style="padding:4px 8px">
-              <option value="proxy" selected>🌐 走内置代理（推荐 · 免 CORS / 可配 Worker）</option>
-              <option value="direct">⚡ 直连官方接口（CORS fallback · 仅支持允许跨域的接口）</option>
+          <div class="pw-toolbar-row pw-hidden" aria-hidden="true">
+            <select id="cfgProxyMode" class="select">
+              <option value="proxy" selected>builtin</option>
+              <option value="direct">direct</option>
             </select>
-            <span class="muted small">自定义代理 Base URL（独立部署 Worker 时填写，同源 Pages 留空）：</span>
-            <input id="cfgProxyBase" class="input" style="flex:1;min-width:220px" placeholder="https://xxx.workers.dev（留空=同源 /api/*）" />
+            <input id="cfgProxyBase" class="input" value="" />
           </div>
           <datalist id="fetchedModelsList"></datalist>
 
@@ -574,27 +575,24 @@
             <summary>📖 不会填？3 步大白话教程（点我展开/收起）</summary>
             <div class="guide-grid">
               <div class="guide-col">
-                <div class="guide-h">🌟 方法一：任意 OpenAI 兼容 API</div>
+                <div class="guide-h">🌟 第 1 步：填接口地址和 API Key</div>
                 <ol>
                   <li>不管你用的是 <strong>OpenAI、DeepSeek、硅基流动、OpenRouter 还是任意第三方中转站</strong>，只要兼容 OpenAI 格式都能直接接入；</li>
-                  <li>把平台给你的 <strong>接口地址</strong> 和 <strong>API Key</strong> 粘进来（常用站也可直接简写如 <code>deepseek</code> / <code>openrouter</code>）；</li>
-                  <li>点 <strong>「🔍 连接并拉取模型」</strong> 就能下拉选用该平台全部模型，点右上角保存即可！</li>
+                  <li>把平台给你的 <strong>接口地址</strong> 和 <strong>API Key</strong> 粘进上面输入框（常用站也可直接简写如 <code>deepseek</code> / <code>openrouter</code>）。</li>
                 </ol>
               </div>
               <div class="guide-col">
-                <div class="guide-h">🌐 方法二：代理怎么走（零构建部署）</div>
+                <div class="guide-h">🤖 第 2 步：拉取并选择模型</div>
                 <ol>
-                  <li>部署到 Cloudflare Pages 后，同域 <code>/api/*</code> 开箱即用，「自定义代理 Base URL」留空即可；</li>
-                  <li>如果单独部署了 Worker，把 Worker 地址（如 <code>https://xxx.workers.dev</code>）填到上面的「自定义代理 Base URL」；</li>
-                  <li>代理只做转发与 SSRF 防护，<strong>不记录 API Key、不落盘</strong>，全部保存在你本机浏览器。</li>
+                  <li>点黄色按钮 <strong>「🔍 连接并拉取模型」</strong>，就能在下拉框选用该平台的全部模型；</li>
+                  <li><strong>视觉看图识字</strong>记得选带看图能力的模型（如 GPT-4o / Gemini / MiniMax-M4 / Qwen-VL），翻译与润色可用常规文本模型，点右上角 <strong>「💾 保存配置」</strong> 即变绿灯。</li>
                 </ol>
               </div>
               <div class="guide-col">
-                <div class="guide-h">🧪 方法三：先测通再用</div>
+                <div class="guide-h">🧪 第 3 步：测试 B 站与隐私说明</div>
                 <ol>
-                  <li>先点 <strong>「🔍 连接并拉取模型」</strong> 确认 API 能通；</li>
-                  <li>下方填入 <strong>B 站登录 Cookie</strong> 并点「🧪 测试 B 站登录态」确认查重接口可用；</li>
-                  <li>保存后即可在雷达与工作台使用。</li>
+                  <li>下方按需填入 <strong>B 站登录 Cookie</strong> 并点「🧪 测试 B 站登录态」，防撞车查重更精准；</li>
+                  <li>你的 API Key 与 Cookie <strong>全部只保存在你自己的浏览器本地</strong>，不上传、不留存记录。</li>
                 </ol>
               </div>
             </div>
@@ -741,7 +739,7 @@
             <button id="btnSponsorHelp" type="button" class="pw-sponsor-btn">实在懒得弄！作者你帮我</button>
           </div>
           <div id="sponsorHelpDetail" class="pw-sponsor-help hidden">
-            <p><strong>服务说明：</strong>支持帮忙配置本地工作流（无偿，需自备 AI 额度）或代烤点视频（有偿，毕竟是花的我真金白银的额度 😭）</p>
+            <p>支持帮忙配置本地工作流或代烤视频（有偿）</p>
             <p><strong>统一入口：</strong>直接前往作者爱发电主页即可 👇</p>
             <div class="pw-sponsor-actions">
               <a id="btnHelpAfdian" class="pw-sponsor-btn primary" href="https://afdian.com/a/E1monk" target="_blank" rel="noopener noreferrer">⚡ 打开爱发电主页（afdian.com/a/E1monk）</a>

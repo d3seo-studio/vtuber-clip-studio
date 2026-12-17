@@ -700,7 +700,7 @@ export async function resolveYoutube(urlOrId) {
     const ids = extractYtIds(raw);
     if (ids.length) vid = ids[0];
   }
-  if (!vid && /[@\/]/i.test(raw) && !/youtu\.be/i.test(raw)) {
+  if (!vid && !/youtu\.be/i.test(raw)) {
     // Treat as YouTube channel handle/URL: resolve channel page
     let chUrl = raw;
     if (raw.startsWith("@")) chUrl = `${YT_BASE}/${raw}`;

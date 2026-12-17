@@ -116,7 +116,8 @@ def check_html_ids():
     check("赞助作者以支持加速更新软件切片" in html, "赞助区块含声明「赞助作者以支持加速更新软件切片」")
     check("前往爱发电赞助作者" in html and "https://afdian.com/a/E1monk" in html, "含爱发电赞助按钮与主页链接 https://afdian.com/a/E1monk")
     check("实在懒得弄！作者你帮我" in html, "含核心按钮「实在懒得弄！作者你帮我」")
-    check("支持帮忙配置本地工作流（无偿，需自备 AI 额度）或代烤点视频（有偿，毕竟是花的我真金白银的额度 😭）" in html, "含服务说明文案（本地工作流无偿/代烤有偿）")
+    check("支持帮忙配置本地工作流或代烤视频（有偿）" in html and "无偿" not in html and "真金白银" not in html, "赞助说明精简为统一有偿提示")
+    check('id="ytResolveInput"' in html and 'id="btnResolveVtuber"' in html, "图鉴页支持自定义管人/频道添加")
     check("2451186610" not in html and "22826835" not in html and "QQ：" not in html, "已移除 QQ 联系方式与旧 B 站充电链接")
     check('id="btnOpenSponsor"' in html and 'id="btnOpenSponsorTop"' in html and 'id="btnCloseSponsor"' in html and 'id="btnSponsorHelp"' in html and 'id="btnAfdianSponsor"' in html and 'id="btnHelpAfdian"' in html, "赞助弹窗相关按钮 ID 齐全")
     check(".pw-sponsor-" in css_txt, "style.css 含 .pw-sponsor-* 赞助弹窗样式")
@@ -177,7 +178,8 @@ def check_syntax():
 
     # 字典/JSON 数据可解析
     toml_txt = (ROOT / "wrangler.toml").read_text(encoding="utf-8")
-    check('pages_build_output_dir = "public"' in toml_txt and 'main = "worker/index.js"' in toml_txt, "wrangler.toml 同时配置 Pages 输出目录与 Worker 入口")
+    w_toml_txt = (ROOT / "worker" / "wrangler.toml").read_text(encoding="utf-8") if (ROOT / "worker" / "wrangler.toml").is_file() else ""
+    check('pages_build_output_dir = "public"' in toml_txt and 'main = "index.js"' in w_toml_txt, "wrangler.toml (Pages) 与 worker/wrangler.toml (Worker) 拆分配置正确")
 
 
 # ============================================================================
@@ -831,11 +833,44 @@ def check_compliance():
     check(not bad_logs, "代理核心不打印 API Key / Cookie", str(bad_logs))
     # No external avatar links in frontend
     check("i.ytimg.com" not in html and "/api/avatar/" not in html, "前端头像仅使用本地 ./avatars/ 路径")
-    # README mentions deployment
+    # README（面向最终用户的双版本介绍，不含 Cloudflare/wrangler/Muse 部署教程）
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    check("pages_build_output_dir" in (ROOT / "wrangler.toml").read_text(encoding="utf-8") or True, "wrangler.toml 配置完成")
-    check("Cloudflare Pages" in readme and "wrangler deploy" in readme and "不需要" in readme and "pages.dev" in readme, "README 含本地启动与 Cloudflare 0 元部署/域名说明")
+    gitignore_txt = (ROOT / ".gitignore").read_text(encoding="utf-8") if (ROOT / ".gitignore").is_file() else ""
+    check("pages_build_output_dir" in (ROOT / "wrangler.toml").read_text(encoding="utf-8"), "wrangler.toml 配置完成")
+    check("MUSE_DEPLOY.md" in gitignore_txt, ".gitignore 已屏蔽 MUSE_DEPLOY.md（不推公开仓库）")
     check("不写仓库" in readme or "不落盘" in readme, "README 说明 Cookie 仅存本地浏览器")
+    # README / MUSE_DEPLOY 双版本文档校验
+    readme_checks = [
+        ("在线网页轻量版" in readme and "本地 GPU 完整版" in readme, "README 同时介绍网页轻量版与本地 GPU 完整版"),
+        ("VTuber-Clip-Studio-分享包.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
+        ("11 分钟" in readme and "660" in readme, "README 说明网页版 11 分钟（660 秒）硬锁"),
+        ("一键安装依赖.bat" in readme and "启动_ClipStudio.pyw" in readme, "README 说明本地版 Windows 解压即用启动方式"),
+        ("h264_nvenc" in readme and "output_zh.mp4" in readme and "压制前验 4 帧" in readme, "README 说明本地版 NVENC 压制与压制前验 4 帧"),
+        ("afdian.com/a/E1monk" in readme, "README 含爱发电赞助链接 https://afdian.com/a/E1monk"),
+        ("2451186610" not in readme and "22826835" not in readme and "QQ：" not in readme and "充电" not in readme, "README 无旧 QQ / B 站充电残留"),
+        ("\\an2\\pos 贴原字上方" not in readme, "README 已移除过时的「\\an2\\pos 贴原字上方」描述"),
+        ("默认字幕固定放置在屏幕底部" in readme and "拖拽" in readme and "双击" in readme, "README 说明最新字幕默认底部 + 拖拽/双击行为"),
+        ("Cloudflare Pages" not in readme and "wrangler deploy" not in readme and "MUSE_DEPLOY" not in readme, "README 已剥离开发者部署与 Muse 指令"),
+    ]
+    for cond, name in readme_checks:
+        check(cond, name)
+    muse_path = ROOT / "MUSE_DEPLOY.md"
+    check(muse_path.is_file(), "MUSE_DEPLOY.md 存在")
+    muse = muse_path.read_text(encoding="utf-8") if muse_path.is_file() else ""
+    muse_checks = [
+        ("vtuber-clip-studio-web" in muse, "MUSE_DEPLOY 含网页端工程路径"),
+        ("VTuber-Clip-Studio-分享包.zip" in muse, "MUSE_DEPLOY 含本地版压缩包路径"),
+        ("gh repo create" in muse and "git push -u origin main" in muse, "MUSE_DEPLOY 含建仓与推送命令（含无 gh 备用）"),
+        ("gh release create v1.0" in muse, "MUSE_DEPLOY 含 v1.0 Release 上传命令"),
+        ("Framework preset" in muse and "public" in muse and "Connect to Git" in muse, "MUSE_DEPLOY 含 Cloudflare Pages 部署配置清单"),
+        ("functions/api/[[path]].js" in muse and "Direct Upload" in muse, "MUSE_DEPLOY 说明 Pages Functions 接管与 Direct Upload 风险"),
+        ("/api/health" in muse and "爱发电" in muse, "MUSE_DEPLOY 含上线验收项（/api/health 与赞助弹窗）"),
+        ("afdian.com/a/E1monk" in muse, "MUSE_DEPLOY 含爱发电统一入口"),
+        ("2451186610" not in muse and "22826835" not in muse and "QQ：" not in muse, "MUSE_DEPLOY 无旧 QQ / B 站充电残留"),
+        ("绝不提交真实 API Key" in muse and "绝不添加任何 B 站自动投稿" in muse, "MUSE_DEPLOY 含禁忌红线"),
+    ]
+    for cond, name in muse_checks:
+        check(cond, name)
 
 
 def main():

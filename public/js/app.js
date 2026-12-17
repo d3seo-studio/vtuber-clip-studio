@@ -1322,7 +1322,13 @@
   // PAGE 3: TARGETS (93-member catalog + local avatars)
   // ---------------------------------------------------------------------------
   function loadCatalog() {
-    state.catalog = (C.BUILTIN_CATALOG || []).map((c) => Object.assign({}, c, { avatar: `./avatars/${c.id}.jpg` }));
+    const base = (C.BUILTIN_CATALOG || []).map((c) => Object.assign({}, c, { avatar: `./avatars/${c.id}.jpg` }));
+    const seenIds = new Set(base.map((c) => String(c.id || "").toLowerCase()));
+    const savedTargets = (state.config && state.config.radar && state.config.radar.targets) || [];
+    const customItems = savedTargets
+      .filter((t) => t && t.id && !seenIds.has(String(t.id).toLowerCase()))
+      .map((t) => Object.assign({ agency: "自定义", sub: t.handle || "自定义追踪", avatar: "" }, t));
+    state.catalog = customItems.concat(base);
     renderTargetsPage();
     renderRadar();
   }
@@ -1364,6 +1370,7 @@
           list.push({
             id: item.id, agency: item.agency, cn: item.cn, sub: item.sub, query: item.query,
             bili_kw: item.bili_kw, aliases: item.aliases || [], yt_search: item.yt_search || "",
+            handle: item.handle || "", avatar: item.avatar || "",
             require_jp_kana: item.require_jp_kana !== false,
             hardsub_required: item.hardsub_required !== false,
           });
@@ -1376,7 +1383,7 @@
       grid2.innerHTML = targets.length
         ? targets.map((t, idx) => {
             const item = state.catalog.find((c) => c.id === t.id);
-            const ava = (item && item.avatar) || "";
+            const ava = t.avatar || (item && item.avatar) || "";
             return `
               <div class="tracked-item">
                 ${ava ? `<img class="mini-ava" src="${escapeAttr(ava)}" onerror="this.style.display='none'" />` : `<div class="mini-ava">${escapeHtml(String(t.cn || "?").slice(0, 2))}</div>`}
@@ -2526,6 +2533,54 @@
       };
     });
     if ($("#btnSaveTargets")) $("#btnSaveTargets").onclick = () => persistConfig("💾 追踪名单已保存");
+    const addCustomTarget = async () => {
+      const inp = $("#ytResolveInput");
+      const raw = (inp && inp.value || "").trim();
+      if (!raw) { showLog("⚠️ 请输入内容", "请输入自定义管人名字、@handle 或 YouTube 频道链接"); return; }
+      const btn = $("#btnResolveVtuber");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 添加中..."; }
+      let resolved = null;
+      try {
+        const res = await P.ytResolve(raw);
+        if (res && res.ok && res.kind === "channel" && res.name) resolved = res;
+      } catch (_) {}
+      const cleanName = (resolved && resolved.name ? String(resolved.name) : raw.replace(/^https?:\/\/(www\.)?youtube\.com\/(@?)/i, "").replace(/^@/, "").split(/[/?#]/)[0]).trim() || raw;
+      const handle = (resolved && resolved.handle) || (raw.startsWith("@") ? raw : "");
+      const isAsciiOnly = /^[\x00-\x7F]+$/.test(cleanName);
+      const slugBase = (handle || cleanName).replace(/[^A-Za-z0-9_]/g, "").toLowerCase();
+      const customId = slugBase ? `custom_${slugBase}` : `custom_${Date.now().toString(36)}`;
+      const list = (state.config && state.config.radar && state.config.radar.targets) || [];
+      const exists = list.some((t) => String(t.id || "").toLowerCase() === customId || String(t.cn || "").toLowerCase() === cleanName.toLowerCase());
+      if (exists) {
+        if (inp) inp.value = "";
+        if (btn) { btn.disabled = false; btn.textContent = "+ 添加/拉取追踪"; }
+        showLog("ℹ️ 已在追踪名单中", cleanName);
+        return;
+      }
+      const newTarget = {
+        id: customId,
+        agency: "自定义",
+        cn: cleanName,
+        sub: `${handle || "自定义追踪"}${resolved && resolved.subs ? " · " + resolved.subs + "粉" : ""}`.trim(),
+        query: isAsciiOnly ? `${cleanName} clip` : `${cleanName} 切り抜き`,
+        bili_kw: cleanName,
+        aliases: [cleanName],
+        handle,
+        avatar: (resolved && resolved.avatar) || "",
+        require_jp_kana: !isAsciiOnly,
+        hardsub_required: !isAsciiOnly,
+      };
+      if (!state.catalog.some((c) => c.id === customId)) state.catalog.unshift(newTarget);
+      list.push(newTarget);
+      if (inp) inp.value = "";
+      if (btn) { btn.disabled = false; btn.textContent = "+ 添加/拉取追踪"; }
+      renderTargetsPage();
+      persistConfig(resolved ? `✅ 已拉取并加入追踪：${cleanName}` : `✅ 已加入自定义追踪：${cleanName}`);
+    };
+    if ($("#btnResolveVtuber")) $("#btnResolveVtuber").onclick = addCustomTarget;
+    if ($("#ytResolveInput")) {
+      $("#ytResolveInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addCustomTarget(); } });
+    }
 
     // Channels page events
     const addChannel = (inputSel, arrKey, label) => {

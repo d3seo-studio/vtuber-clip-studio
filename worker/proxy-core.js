@@ -854,6 +854,7 @@ async function handleBiliSearch(request, url) {
     code: data && data.code !== undefined ? data.code : -1,
     message: (data && data.message) || "",
     cookie_used: cookiePresent,
+    diag: { buvid_ok: Boolean(biliBuvidCache.cookie), ticket_ok: Boolean(biliTicketCache.ticket), wbi_ok: Boolean(biliWbiCache.mixinKey) },
     count: result.length,
     results: result,
   });

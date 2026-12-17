@@ -997,15 +997,15 @@
         if ($("#dedupProgText")) $("#dedupProgText").textContent = text;
         if ($("#dedupProgPct")) $("#dedupProgPct").textContent = pct + "%";
       };
-      for (const c of candidates.slice(0, 20).concat(gtaList.slice(0, 6))) c.ai_check_state = "pending";
+      for (const c of candidates.concat(gtaList)) c.ai_check_state = "pending";
       renderRadar();
       try {
         setDedupProg(0, 1, `🤖 B 站语义查重中（模型：${slot.model}）…`);
         const dedup = await AI.radarSemanticDedup(payload, cfg, {
           slot,
           batch_size: 5,
-          on_progress: ({ done, total, batch, batches, failed }) => {
-            setDedupProg(done, total, `🤖 B 站语义查重 ${done}/${total}（第 ${batch}/${batches} 批${failed ? `，${failed} 批失败已跳过` : ""}）`);
+          on_progress: ({ done, total, batch, batches, failed, error }) => {
+            setDedupProg(done, total, `🤖 B 站语义查重 ${done}/${total}（第 ${batch}/${batches} 批${failed ? `，${failed} 批失败已跳过${error ? `：${error}` : ""}` : ""}）`);
             saveRadarToStorage(state.radar);
             renderRadar();
           },
@@ -1014,7 +1014,7 @@
         saveRadarToStorage(state.radar);
         renderRadar();
         if (dedup.ai_dedup_failed_batches) {
-          showLog("⚠️ 语义查重部分批次失败", `${dedup.ai_dedup_failed_batches} 批超时/失败已跳过，其余批次结果已更新到卡片`);
+          showLog("⚠️ 语义查重部分批次失败", `${dedup.ai_dedup_failed_batches} 批重试后仍失败已跳过，其余批次结果已更新到卡片。原因：${(dedup.ai_dedup_errors || []).join("；")}`);
         }
       } catch (e) {
         showLog("⚠️ 语义查重跳过（已保留基础查重结果）", e.message || String(e));

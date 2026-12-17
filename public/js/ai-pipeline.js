@@ -711,8 +711,8 @@
       throw new Error("请先在「🔌 AI 与 B 站配置 → ① 雷达语义查重」或「全局默认」填写接口地址与模型名");
     }
     const data = radarData || {};
-    const cands = (data.candidates || []).slice(0, 20);
-    const gta = (data.gta_hot_candidates || []).slice(0, 6);
+    const cands = (data.candidates || []).slice();
+    const gta = (data.gta_hot_candidates || []).slice();
     const allItems = cands.concat(gta);
     if (!allItems.length) throw new Error("当前雷达没有候选切片，请先刷新雷达");
 
@@ -754,6 +754,8 @@
         '{"id":"11位视频ID","status":"green|yellow|red|own","zh_title":"自然中文标题","reason":"一句话查重结论与看点（命中附BV号）"}\n\n' +
         `候选列表：\n${JSON.stringify(compactCands)}\n\n` +
         `B站近14天熟肉池：\n${JSON.stringify(compactPool)}`;
+      let batchError = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const raw = await callChat(slot, [{ role: "user", content: prompt }], { ctrl: o.ctrl, temperature: 0.1, timeout_ms: 60000 }, o.on_log);
         const m = String(raw || "").match(/\[[\s\S]*\]/);
@@ -770,13 +772,19 @@
             c.ai_reason = info.reason || "";
           }
         }
+        batchError = null;
+        break;
       } catch (e) {
+        batchError = e;
+        if (attempt === 0) continue;
         for (const c of batch) c.ai_check_state = "failed";
         failedBatches += 1;
         if (!firstError) firstError = e;
+        (data.ai_dedup_errors = data.ai_dedup_errors || []).push(`第 ${bi + 1} 批：${e.message || e}`);
+      }
       }
       doneCount += batch.length;
-      onProgress({ done: doneCount, total: allItems.length, batch: bi + 1, batches: batches.length, failed: failedBatches, data });
+      onProgress({ done: doneCount, total: allItems.length, batch: bi + 1, batches: batches.length, failed: failedBatches, error: batchError ? (batchError.message || String(batchError)) : "", data });
     }
     if (failedBatches && failedBatches === batches.length) throw firstError || new Error("语义查重失败");
     data.ai_dedup_failed_batches = failedBatches;

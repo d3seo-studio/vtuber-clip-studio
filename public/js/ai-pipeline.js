@@ -717,44 +717,66 @@
     if (!allItems.length) throw new Error("当前雷达没有候选切片，请先刷新雷达");
 
     const biliPool = data.bilibili_recent_by_vtuber || data.bilibili_recent_by_target || {};
-    const compactPool = {};
-    for (const k of Object.keys(biliPool)) {
-      const arr = biliPool[k] || [];
-      compactPool[k] = arr.slice(0, 12).map((x) => ({ bvid: x.bvid, title: x.title, author: x.author }));
-    }
-    const compactCands = allItems.map((c) => ({
-      id: c.id,
-      title: c.title,
-      vtubers: (c.vtubers && c.vtubers.length) ? c.vtubers : [c.agency || ""],
-      duration: c.duration_str,
-      views: c.views,
-      id_hits: (c.bilibili_id_hits || []).map((h) => h.bvid),
-      source_hits: (c.bilibili_source_hits || []).map((h) => h.bvid),
-    }));
     const ownAuthor = (data._own_bili_author !== undefined ? data._own_bili_author : ((cfg && cfg.radar && cfg.radar.own_bili_author) || ""));
-    const prompt =
-      "你是 VTuber 切片雷达的 B 站防撞车语义查重员。\n" +
-      `用户自己的 B 站账号名：${ownAuthor || "（未设置）"}（若命中自己账号，标 status="own"）。\n` +
-      `专有名词表：\n${formatGlossary(cfg)}\n\n` +
-      "请将候选切片的日文/英文原标题与 B 站近 14 天熟肉池做**跨语言语义比对**（识别即使换了中文标题但讲的是同一场直播同一个梗的撞车），" +
-      "严格返回 JSON 数组（不要 Markdown 代码块，不要多余解释），每项格式：\n" +
-      '{"id":"11位视频ID","status":"green|yellow|red|own","zh_title":"自然中文标题","reason":"一句话查重结论与看点（命中附BV号）"}\n\n' +
-      `候选列表：\n${JSON.stringify(compactCands)}\n\n` +
-      `B站近14天熟肉池：\n${JSON.stringify(compactPool)}`;
-    const raw = await callChat(slot, [{ role: "user", content: prompt }], { ctrl: o.ctrl, temperature: 0.1 }, o.on_log);
-    const m = String(raw || "").match(/\[[\s\S]*\]/);
-    if (!m) throw new Error("语义查重返回格式异常，请稍后重试");
-    const rows = JSON.parse(m[0]);
-    const byId = {};
-    for (const r of rows || []) if (r && r.id) byId[r.id] = r;
-    for (const c of allItems) {
-      const info = byId[c.id];
-      if (info) {
-        c.ai_status = info.status || "green";
-        c.ai_zh_title = info.zh_title || "";
-        c.ai_reason = info.reason || "";
+    const batchSize = Math.max(1, Number(o.batch_size || 5));
+    const onProgress = typeof o.on_progress === "function" ? o.on_progress : () => {};
+    const batches = [];
+    for (let i = 0; i < allItems.length; i += batchSize) batches.push(allItems.slice(i, i + batchSize));
+    let doneCount = 0;
+    let failedBatches = 0;
+    let firstError = null;
+    for (let bi = 0; bi < batches.length; bi++) {
+      const batch = batches[bi];
+      // Only send the Bilibili pool slices relevant to this batch to keep each request small.
+      const batchNames = batch.flatMap((c) => [].concat(c.vtubers || [], [c.agency || "", c.channel || ""])).filter(Boolean);
+      const compactPool = {};
+      for (const k of Object.keys(biliPool)) {
+        const relevant = batchNames.some((n) => n && (k.includes(n) || n.includes(k)));
+        if (!relevant && batchNames.length) continue;
+        compactPool[k] = (biliPool[k] || []).slice(0, 12).map((x) => ({ bvid: x.bvid, title: x.title, author: x.author }));
       }
+      const compactCands = batch.map((c) => ({
+        id: c.id,
+        title: c.title,
+        vtubers: (c.vtubers && c.vtubers.length) ? c.vtubers : [c.agency || ""],
+        duration: c.duration_str,
+        views: c.views,
+        id_hits: (c.bilibili_id_hits || []).map((h) => h.bvid),
+        source_hits: (c.bilibili_source_hits || []).map((h) => h.bvid),
+      }));
+      const prompt =
+        "你是 VTuber 切片雷达的 B 站防撞车语义查重员。\n" +
+        `用户自己的 B 站账号名：${ownAuthor || "（未设置）"}（若命中自己账号，标 status="own"）。\n` +
+        `专有名词表：\n${formatGlossary(cfg)}\n\n` +
+        "请将候选切片的日文/英文原标题与 B 站近 14 天熟肉池做**跨语言语义比对**（识别即使换了中文标题但讲的是同一场直播同一个梗的撞车），" +
+        "严格返回 JSON 数组（不要 Markdown 代码块，不要多余解释），每项格式：\n" +
+        '{"id":"11位视频ID","status":"green|yellow|red|own","zh_title":"自然中文标题","reason":"一句话查重结论与看点（命中附BV号）"}\n\n' +
+        `候选列表：\n${JSON.stringify(compactCands)}\n\n` +
+        `B站近14天熟肉池：\n${JSON.stringify(compactPool)}`;
+      try {
+        const raw = await callChat(slot, [{ role: "user", content: prompt }], { ctrl: o.ctrl, temperature: 0.1, timeout_ms: 60000 }, o.on_log);
+        const m = String(raw || "").match(/\[[\s\S]*\]/);
+        if (!m) throw new Error("语义查重返回格式异常，请稍后重试");
+        const rows = JSON.parse(m[0]);
+        const byId = {};
+        for (const r of rows || []) if (r && r.id) byId[r.id] = r;
+        for (const c of batch) {
+          const info = byId[c.id];
+          if (info) {
+            c.ai_status = info.status || "green";
+            c.ai_zh_title = info.zh_title || "";
+            c.ai_reason = info.reason || "";
+          }
+        }
+      } catch (e) {
+        failedBatches += 1;
+        if (!firstError) firstError = e;
+      }
+      doneCount += batch.length;
+      onProgress({ done: doneCount, total: allItems.length, batch: bi + 1, batches: batches.length, failed: failedBatches, data });
     }
+    if (failedBatches && failedBatches === batches.length) throw firstError || new Error("语义查重失败");
+    data.ai_dedup_failed_batches = failedBatches;
     data.ai_dedup_at = slot.model;
     return data;
   }

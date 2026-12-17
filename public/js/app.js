@@ -627,11 +627,13 @@
             setDlModalProgress(0, "⚠️ 导入工作台未完成", (imported && imported.reason) || "请检查视频时长是否超过 11 分钟");
           }
         } catch (e) {
+          if (runId !== dlModalRunId) return;
           setDlModalProgress(95, "⚠️ 视频已下载但自动导入失败", `${e.message || e}（可直接把已下载的视频拖入下方继续开烤）`);
           if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
         }
         return;
       }
+      if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.add("hidden");
       const pct = Math.max(6, Math.min(94, Number(st.progress || 0)));
       const msg = st.message ? `下载进度：${st.message}` : (actualDir ? `保存目录：${actualDir}` : "正在下载...");
       setDlModalProgress(pct, `正在下载视频（${Math.round(pct)}%）...`, msg);
@@ -660,6 +662,7 @@
     if ($("#dlModalTitle")) $("#dlModalTitle").textContent = dlModalCandidate.title;
     if ($("#dlModalMeta")) $("#dlModalMeta").textContent = dlModalCandidate.channel ? `频道：${dlModalCandidate.channel}` : "准备自动下载并转入工作台";
     if ($("#dlModalDir")) $("#dlModalDir").value = S.getDownloadDir ? S.getDownloadDir() : "";
+    if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.add("hidden");
     modal.classList.remove("hidden");
     startModalDownload();
   }
@@ -960,17 +963,40 @@
     state.radar = payload;
     saveRadarToStorage(payload);
     renderRadar();
-    // 7) Optional AI semantic dedup if radar_dedup (or global default) configured
+    // 7) Optional AI semantic dedup if radar_dedup (or global default) configured.
+    // Batched (5 per request) with a progress bar; each finished batch re-renders immediately.
     const slot = S.resolveSlot ? S.resolveSlot(cfg, "radar_dedup") : null;
     if (slot && S.isLLMReady && S.isLLMReady(slot) && candidates.length) {
+      const progWrap = $("#dedupProgWrap");
+      const setDedupProg = (done, total, text) => {
+        if (!progWrap) return;
+        progWrap.classList.remove("hidden");
+        const pct = total ? Math.round((done / total) * 100) : 0;
+        if ($("#dedupProgFill")) $("#dedupProgFill").style.width = pct + "%";
+        if ($("#dedupProgText")) $("#dedupProgText").textContent = text;
+        if ($("#dedupProgPct")) $("#dedupProgPct").textContent = pct + "%";
+      };
       try {
-        showLog("🤖 正在幕后进行 B 站语义查重...", `模型：${slot.model}`);
-        const dedup = await AI.radarSemanticDedup(payload, cfg, { slot });
+        setDedupProg(0, 1, `🤖 B 站语义查重中（模型：${slot.model}）…`);
+        const dedup = await AI.radarSemanticDedup(payload, cfg, {
+          slot,
+          batch_size: 5,
+          on_progress: ({ done, total, batch, batches, failed }) => {
+            setDedupProg(done, total, `🤖 B 站语义查重 ${done}/${total}（第 ${batch}/${batches} 批${failed ? `，${failed} 批失败已跳过` : ""}）`);
+            saveRadarToStorage(state.radar);
+            renderRadar();
+          },
+        });
         state.radar = sanitizeRadarData(dedup);
         saveRadarToStorage(state.radar);
         renderRadar();
+        if (dedup.ai_dedup_failed_batches) {
+          showLog("⚠️ 语义查重部分批次失败", `${dedup.ai_dedup_failed_batches} 批超时/失败已跳过，其余批次结果已更新到卡片`);
+        }
       } catch (e) {
         showLog("⚠️ 语义查重跳过（已保留基础查重结果）", e.message || String(e));
+      } finally {
+        if (progWrap) setTimeout(() => progWrap.classList.add("hidden"), 2500);
       }
     }
     const vtuberSet = new Set();

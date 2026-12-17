@@ -92,6 +92,14 @@
           <span>⏱ <strong>11 分钟时长限制</strong>：本轻量版只保留 11 分钟（11:00）以内的短切片，方便在浏览器里流畅预览与烤字幕。</span>
           <a id="btnRadarLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer">💻 本地完整版（不限时 / 压成片）→ GitHub ↗</a>
         </div>
+        <div id="dedupProgWrap" class="notice-block hidden" style="margin-bottom:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <strong id="dedupProgText" style="color:var(--gold)">🤖 B 站语义查重中…</strong>
+            <span id="dedupProgPct" class="job-pct">0%</span>
+          </div>
+          <div class="prog-track"><div id="dedupProgFill" class="prog-fill" style="width:0%"></div></div>
+          <div class="muted small" style="margin-top:6px">分批比对中，查完一批卡片就更新一批，可以先看已更新的。</div>
+        </div>
         <div id="radarSections" class="radar-sections"></div>
       </section>
 
@@ -881,12 +889,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217h"></script>
-  <script src="./js/storage.js?v=20261217h"></script>
-  <script src="./js/proxy.js?v=20261217h"></script>
-  <script src="./js/ass-builder.js?v=20261217h"></script>
-  <script src="./js/scanner-canvas.js?v=20261217h"></script>
-  <script src="./js/ai-pipeline.js?v=20261217h"></script>
-  <script src="./js/app.js?v=20261217h"></script>
+  <script src="./js/catalog.js?v=20261217i"></script>
+  <script src="./js/storage.js?v=20261217i"></script>
+  <script src="./js/proxy.js?v=20261217i"></script>
+  <script src="./js/ass-builder.js?v=20261217i"></script>
+  <script src="./js/scanner-canvas.js?v=20261217i"></script>
+  <script src="./js/ai-pipeline.js?v=20261217i"></script>
+  <script src="./js/app.js?v=20261217i"></script>
 </body>
 </html>

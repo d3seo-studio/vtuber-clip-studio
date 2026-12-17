@@ -107,7 +107,7 @@ def check_html_ids():
     html_no_ph = re.sub(r'placeholder="[^"]*"', "", html_no_code)
     check("SESSDATA=" not in html_no_ph, "HTML 中未写死任何真实 Cookie 值（仅 placeholder 提示）")
     check('id="btnTestBiliNav"' in html and "🧪 测试 B 站登录态" in html, "含「🧪 测试 B 站登录态」按钮")
-    check("download-helper.py" in html, "页面含本地下载助手说明")
+    check("DownloadHelper.exe" in html, "页面含本地下载助手说明")
     check("B 站防撞车助手（油猴脚本）" in html, "页面含 B 站防撞车助手卡片")
     check("纯网页轻量版锁定 ≤ 11 分钟切片" in html, "工作台醒目标注「纯网页轻量版锁定 ≤ 11 分钟切片」")
     check("绝不自动投稿" not in html, "已移除绝不自动投稿文案")
@@ -1049,7 +1049,7 @@ def check_compliance():
     # page sections removed
     check('id="page-hardcore"' not in html and 'id="previewGridModal"' not in html, "已移除硬核 GPU 设置页与压制前验弹窗")
     check("PaddleOCR" not in all_code and "onnxruntime" not in all_code.lower() and "rapidocr" not in all_code.lower(), "无本地 OCR 引擎引用")
-    check("btnGoCompress" in html and "/compress-helper.py" in html, "含去压制入口与本地压制小助手下载")
+    check("btnGoCompress" in html and "CompressHelper.exe" in html, "含去压制入口与本地压制小助手下载")
     check("yt_dlp" not in all_code and "ytdlp" not in all_code.lower(), "无 yt-dlp 调用")
     # Bilibili: must NOT have auto-upload/publish endpoints (only nav/search/view)
     bili_endpoints = set(re.findall(r'/api/bili/[a-z_]+', all_code))

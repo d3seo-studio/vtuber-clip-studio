@@ -1,5 +1,4 @@
 name = "vtuber-clip-studio-pure-web"
-main = "worker/index.js"
 compatibility_date = "2026-01-01"
 
 # ============================================================================
@@ -13,8 +12,9 @@ compatibility_date = "2026-01-01"
 #    本文件同时声明 Pages 的静态输出目录：
 #
 # 2) 独立 Cloudflare Worker（给不想用 Git 连接 Pages 的朋友）
+#    配置已拆到 worker/wrangler.toml（Pages 配置不能同时写 main）：
 #    npm i -g wrangler
-#    wrangler deploy
+#    wrangler deploy -c worker/wrangler.toml
 #    然后在前端「🔌 AI 与 B 站配置 → 自定义代理 Base URL」填 https://<worker>.workers.dev
 #    （前端 public/ 可放任意静态托管，如 GitHub Pages / 局域网 / 本地 local_dev_server.py）
 # ============================================================================

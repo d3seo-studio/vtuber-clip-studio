@@ -1,0 +1,12 @@
+# 独立 Cloudflare Worker 配置（与根目录 Pages 配置拆分，避免 main 与 pages_build_output_dir 冲突）
+# 部署：在仓库根目录执行 wrangler deploy -c worker/wrangler.toml
+name = "vtuber-clip-studio-pure-web"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# 设为 "1" 才允许 /api/proxy/ai 访问 http://127.0.0.1 / localhost（默认关闭，防 SSRF）
+ALLOW_LOCAL_AI = "0"
+
+[observability]
+enabled = true

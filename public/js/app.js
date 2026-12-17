@@ -1391,7 +1391,7 @@
             ${customTag}
           </td>
           <td>
-            <div class="ja-line">${escapeHtml(s.ja || "（无原文）")}</div>
+            <input class="ja-input" data-id="${s.id}" value="${escapeAttr(s.ja || "")}" placeholder="日语原文（可编辑修正 OCR 扫错）" title="OCR 识别的日语原文，可直接编辑修正；改完再点 AI 翻译会按修正后的原文译" />
             <input class="zh-input" data-id="${s.id}" value="${escapeAttr(s.zh || "")}" placeholder="输入中文字幕..." />
             ${s.warning ? `<div class="warn-badge">⚠️ ${escapeHtml(s.warning)}</div>` : ""}
           </td>
@@ -1409,6 +1409,7 @@
     $$(".sub-t-start").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.start = Math.max(0, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-t-end").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.end = Math.max(it.start + 0.1, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".ja-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.ja = inp.value; it.ja_edited = true; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-style").forEach((sel) => { sel.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(sel.dataset.id)); if (it) { it.style = sel.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     updateSelBadge();
   }

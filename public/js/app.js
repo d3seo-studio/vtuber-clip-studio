@@ -749,8 +749,9 @@
     }
     const verdict = validateVideoDuration(check.duration);
     if (!verdict.ok) {
-      alertModal(`⛔ ${verdict.reason}`, "纯网页轻量版锁定 ≤ 11 分钟切片");
-      showLog("⛔ 视频被 11 分钟硬锁拦截", verdict.reason);
+      const ghUrl = (C && C.GITHUB_RELEASES_URL) || "";
+      alertModal(`⛔ ${verdict.reason}\n\n如需处理超过 11 分钟的切片或一键压制，请前往 GitHub 下载本地 GPU 完整版：\n${ghUrl}`, "纯网页轻量版锁定 ≤ 11 分钟切片");
+      showLog("⛔ 视频被 11 分钟硬锁拦截", `${verdict.reason}（可去 GitHub Releases 下载本地版处理长视频）`);
       return;
     }
     // Create / reuse project for this file
@@ -2004,6 +2005,11 @@
     renderSubsTable();
     updateUndoClearBtn();
 
+    // Sync all GitHub Releases local-edition promo links from catalog.js
+    const ghReleaseUrl = (C && C.GITHUB_RELEASES_URL) || "";
+    if (ghReleaseUrl) {
+      $$(".gh-release-link").forEach((a) => { a.href = ghReleaseUrl; });
+    }
     // Navigation
     $$(".nav-item").forEach((b) => (b.onclick = () => switchPage(b.dataset.page)));
     if ($("#btnCloseLog")) $("#btnCloseLog").onclick = () => $("#logBar").classList.add("hidden");

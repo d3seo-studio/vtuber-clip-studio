@@ -1848,8 +1848,14 @@
   ]
 };
 
+  // 发布前请由 Muse 将下方仓库地址替换为实际 GitHub 仓库 URL（所有网页端「本地版推荐」按钮自动跟随此地址）
+  const GITHUB_REPO_URL = "https://github.com/d3seo-studio/vtuber-clip-studio";
+  const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL.replace(/\/+$/, "")}/releases`;
+
   const Catalog = {
     MAX_DURATION_SEC,
+    GITHUB_REPO_URL,
+    GITHUB_RELEASES_URL,
     BUILTIN_CATALOG,
     BASE_PALETTE,
     FONT_PRESETS,

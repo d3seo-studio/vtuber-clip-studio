@@ -56,6 +56,10 @@
       </div>
 
       <div class="sb-footer">
+        <a id="btnSidebarLocalPromo" class="pw-local-promo-card gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">
+          <div class="pw-local-promo-title">💻 本地 GPU 完整版 v1.0 ↗</div>
+          <div class="pw-local-promo-sub">不限 11 分钟 · 显卡省 80% Token · 一键压成片</div>
+        </a>
         <div class="theme-dots" title="切换界面主题色与明暗底色">
           <button id="btnToggleMode" class="btn-mini" style="padding:2px 6px;margin-right:auto" title="切换暗黑底/亮白底">🌙 暗</button>
           <button class="t-dot" data-theme="gold"   style="background:#e4b960" title="鎏金曜石（默认）"></button>
@@ -84,8 +88,9 @@
             <button id="btnRunRadar" class="btn primary">🔄 刷新今日推荐</button>
           </div>
         </div>
-        <div class="pw-lock-banner">
-          ⏱ <strong>11 分钟硬锁</strong>：本轻量版所有雷达候选均强制过滤 <code>duration_sec &gt; 660</code> 的切片，只保留可直接在浏览器里预览与烤字幕的短切片（≤ 11:00）。
+        <div class="pw-lock-banner pw-lock-banner-flex">
+          <span>⏱ <strong>11 分钟硬锁</strong>：本轻量版所有雷达候选均强制过滤 <code>duration_sec &gt; 660</code> 的切片，只保留可直接在浏览器里预览与烤字幕的短切片（≤ 11:00）。</span>
+          <a id="btnRadarLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">💻 本地完整版（不限时 / 压成片）→ GitHub ↗</a>
         </div>
         <div id="radarSections" class="radar-sections"></div>
       </section>
@@ -105,8 +110,9 @@
           </div>
         </div>
 
-        <div class="pw-lock-banner" id="wbDurationLockBanner">
-          ⏱ <strong>纯网页轻量版锁定 ≤ 11 分钟（660 秒）切片</strong>：导入/拖入本地视频时会在 loadedmetadata 校验时长，超过 11:00 将直接拦截；浏览器内不做整片压制，导出 ASS/SRT 后可用任意第三方工具或 B 站投稿台手动合成（<strong>绝不包含自动投稿</strong>）。
+        <div class="pw-lock-banner pw-lock-banner-flex" id="wbDurationLockBanner">
+          <span>⏱ <strong>纯网页轻量版锁定 ≤ 11 分钟（660 秒）切片</strong>：超过 11:00 将直接拦截；浏览器内不做整片压制，导出 ASS/SRT 后可手动合成（<strong>绝不包含自动投稿</strong>）。</span>
+          <a id="btnWbLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">💻 超过 11 分钟？去 GitHub 下本地完整版 ↗</a>
         </div>
 
         <div class="action-bar">
@@ -796,6 +802,7 @@
       <div class="modal-foot">
         <label class="chip"><input type="checkbox" id="chkHideNotice" /> 下次进入不再自动弹出（可随时在左下角重看）</label>
         <div class="btn-group">
+          <a id="btnNoticeLocalPromo" class="btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none">💻 去 GitHub 下本地版</a>
           <button id="btnNoticeGoModels" class="btn">🔌 先去配置 AI 与 B 站</button>
           <button id="btnCloseNotice" class="btn primary">直接进入主页</button>
         </div>

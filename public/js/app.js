@@ -3187,9 +3187,12 @@
       zone.ondragover = (e) => { e.preventDefault(); };
       zone.ondrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { setter(f); refreshCompressBtn(); } };
     }
-    bindCompressDrop("#compressDropVideo", "#compressFileVideo", (f) => { compressVideoFile = f; });
-    bindCompressDrop("#compressDropAss", "#compressFileAss", (f) => { compressAssFile = f; });
+    let compressVideoAutoPid = null;
+    let compressAssManual = false;
+    bindCompressDrop("#compressDropVideo", "#compressFileVideo", (f) => { compressVideoFile = f; compressVideoAutoPid = "__manual__"; });
+    bindCompressDrop("#compressDropAss", "#compressFileAss", (f) => { compressAssFile = f; compressAssManual = true; });
     async function pollCompress(jobId) {
+      if (compressPollTimer) { clearTimeout(compressPollTimer); compressPollTimer = null; }
       let failures = 0;
       const tick = async () => {
         try {
@@ -3230,12 +3233,13 @@
     async function openCompressModal() {
       const m = $("#compressModal"); if (m) m.classList.remove("hidden");
       // 自动带入工作台当前原视频 + 当前字幕生成的 .ass，不用再拖
-      if (state.currentVideoBlob && !compressVideoFile) {
+      if (state.currentVideoBlob && (!compressVideoFile || (compressVideoAutoPid !== "__manual__" && compressVideoAutoPid !== state.currentPid))) {
         const base = ((state.currentMeta && state.currentMeta.title) || state.currentPid || "video").replace(/[\\/:*?"<>|]+/g, "_");
         compressVideoFile = new File([state.currentVideoBlob], base + ".mp4", { type: state.currentVideoBlob.type || "video/mp4" });
+        compressVideoAutoPid = state.currentPid || "__auto__";
         if ($("#compressVideoName")) $("#compressVideoName").textContent = "✅ 已自动带入工作台原视频：" + compressVideoFile.name;
       }
-      if (state.currentSubs && state.currentSubs.length && !compressAssFile) {
+      if (state.currentSubs && state.currentSubs.length && !compressAssManual) {
         const subCfg = currentSubCfg();
         const vid = $("#videoPlayer");
         if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }

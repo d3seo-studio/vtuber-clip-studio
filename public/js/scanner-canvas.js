@@ -610,7 +610,10 @@
     return ctrl;
   }
 
-  function seekVideo(video, t) {
+  function seekVideo(video, t, timeoutMs) {
+    if (!video || (!video.currentSrc && !video.src && Number(video.readyState || 0) === 0)) {
+      return Promise.reject(new Error("视频源不可用"));
+    }
     const dur = Number(video.duration || 0);
     const maxT = dur > 0.05 ? dur - 0.02 : Math.max(0.001, t);
     const targetT = Math.min(Math.max(0.001, Number(t || 0)), maxT);
@@ -619,7 +622,8 @@
     }
     return new Promise((resolve, reject) => {
       let done = false;
-      const timer = setTimeout(() => finish(false), 6000);
+      const ms = Math.max(300, Number(timeoutMs || 6000));
+      const timer = setTimeout(() => finish(false), ms);
       const finish = (ok) => {
         if (done) return;
         done = true;
@@ -926,56 +930,129 @@
       if (ctrl.isCancelled()) break;
     }
 
-    if (!o.video_element) {
-      try { video.pause(); video.removeAttribute("src"); video.load(); video.remove(); } catch (_) {}
-    }
+    const cleanupHiddenVideo = () => {
+      if (!o.video_element) {
+        try { video.pause(); video.removeAttribute("src"); video.load(); video.remove(); } catch (_) {}
+      }
+    };
+
     if (ctrl.isCancelled()) {
+      for (const ev of events) delete ev._mask;
+      cleanupHiddenVideo();
       return { cancelled: true, duration, width: w, height: h, sampled, events: [], sheets: [], count: 0 };
     }
 
-    // Boundary refinement: coarse scan grid (e.g. 2fps = 0.5s) puts every
-    // start/end on integer/half-second points. Probe inside each boundary
-    // interval at dt/5 steps against the segment mask to find the real
-    // appear/disappear moment (~0.1s precision).
-    if (events.length && dt > 0.12) {
-      onProgress({ pct: 58, stage: "正在细化字幕时间轴", detail: `${events.length} 段` });
-      const step = dt / 5;
-      const probeMask = async (t, zi) => {
-        try { await seekVideo(video, t); } catch (_) { return null; }
-        const box = roiBoxes[zi] || roiBoxes[0];
-        const [rx0, rx1, ry0, ry1] = box;
-        const rw = Math.max(1, rx1 - rx0), rh = Math.max(1, ry1 - ry0);
-        const diffW = Math.min(480, rw);
-        const diffH = Math.max(1, Math.round(rh * diffW / rw));
-        if (work.width !== diffW || work.height !== diffH) { work.width = diffW; work.height = diffH; }
-        ctx.drawImage(video, rx0, ry0, rw, rh, 0, 0, diffW, diffH);
-        let frameData = null;
-        try { frameData = ctx.getImageData(0, 0, diffW, diffH).data; } catch (_) { return null; }
-        return extractTextMask(frameData, diffW, diffH, scanMode, rw);
-      };
-      for (const ev of events) {
-        if (ctrl.isCancelled()) break;
-        if (!ev._mask) continue;
-        const zi = Math.max(0, (ev.zone || 1) - 1);
-        const present = async (t) => {
-          const m = await probeMask(t, zi);
-          return m ? computeMaskIoU(ev._mask, m.mask) >= Math.max(0.35, iouThr - 0.25) : false;
+    // Boundary refinement: binary-search each boundary while video is alive,
+    // strict per-probe & total timeouts, failure keeps coarse time.
+    try {
+      if (events.length && dt > 0.12) {
+        const refineThr = Math.max(0.35, iouThr - 0.25);
+        const bsSteps = Math.max(2, Math.min(4, Math.ceil(Math.log2(dt / 0.08))));
+        const probeTimeoutMs = 1500;
+        const refineBudgetMs = Math.max(8000, Math.min(20000, events.length * 450));
+        const refineStartTs = Date.now();
+        let consecutiveFails = 0;
+        let abortedRefine = false;
+        let lastRefineProgTs = 0;
+        const lastEndByZone = {};
+        onProgress({ pct: 58, stage: "正在细化字幕时间轴", detail: `0 / ${events.length} 段` });
+        const probeMask = async (t, zi) => {
+          if (ctrl.isCancelled()) return null;
+          try { await seekVideo(video, t, probeTimeoutMs); } catch (_) { consecutiveFails += 1; return null; }
+          consecutiveFails = 0;
+          const box = roiBoxes[zi] || roiBoxes[0];
+          const [rx0, rx1, ry0, ry1] = box;
+          const rw = Math.max(1, rx1 - rx0), rh = Math.max(1, ry1 - ry0);
+          const diffW = Math.min(480, rw);
+          const diffH = Math.max(1, Math.round(rh * diffW / rw));
+          if (work.width !== diffW || work.height !== diffH) { work.width = diffW; work.height = diffH; }
+          try {
+            ctx.drawImage(video, rx0, ry0, rw, rh, 0, 0, diffW, diffH);
+            const frameData = ctx.getImageData(0, 0, diffW, diffH).data;
+            return extractTextMask(frameData, diffW, diffH, scanMode, rw);
+          } catch (_) { consecutiveFails += 1; return null; }
         };
-        if (ev.start > 0) {
-          for (let t = ev.start - dt + step; t < ev.start - 0.001; t += step) {
-            if (await present(t)) { ev.start = Math.round(t * 100) / 100; break; }
+        for (let ei = 0; ei < events.length; ei++) {
+          const ev = events[ei];
+          if (ctrl.isCancelled()) break;
+          await ctrl.waitIfPaused();
+          if (ctrl.isCancelled()) break;
+          if (Date.now() - refineStartTs > refineBudgetMs || consecutiveFails >= 3) { abortedRefine = true; break; }
+          if (!ev._mask) {
+            const ziSkip = Math.max(0, (ev.zone || 1) - 1);
+            lastEndByZone[ziSkip] = Math.max(lastEndByZone[ziSkip] || 0, Number(ev.end || 0));
+            continue;
+          }
+          const zi = Math.max(0, (ev.zone || 1) - 1);
+          const origStart = Number(ev.start || 0);
+          const origEnd = Number(ev.end || origStart);
+          const prevZoneEnd = Number(lastEndByZone[zi] || 0);
+          const minKeep = Math.min(0.12, Math.max(0.05, origEnd - origStart));
+          const probePresent = async (t) => {
+            const m = await probeMask(t, zi);
+            if (!m) return null;
+            return computeMaskIoU(ev._mask, m.mask) >= refineThr;
+          };
+          if (origStart > 0) {
+            let lo = Math.max(0, prevZoneEnd, origStart - dt);
+            let hi = origStart;
+            if (hi - lo > 0.08) {
+              let ok = true;
+              for (let s = 0; s < bsSteps; s++) {
+                if (ctrl.isCancelled() || consecutiveFails >= 3 || (Date.now() - refineStartTs > refineBudgetMs)) { ok = false; break; }
+                const mid = (lo + hi) / 2;
+                const hit = await probePresent(mid);
+                if (hit === null) { ok = false; break; }
+                if (hit) hi = mid; else lo = mid;
+              }
+              if (ok) {
+                const refinedStart = Math.round(((lo + hi) / 2) * 100) / 100;
+                ev.start = Math.max(prevZoneEnd, Math.min(origStart, refinedStart));
+              }
+            }
+          }
+          if (origEnd < duration && !ctrl.isCancelled() && consecutiveFails < 3 && (Date.now() - refineStartTs <= refineBudgetMs)) {
+            let lo = Math.max(ev.start + 0.05, origEnd - dt);
+            let hi = origEnd;
+            if (hi - lo > 0.08) {
+              let ok = true;
+              for (let s = 0; s < bsSteps; s++) {
+                if (ctrl.isCancelled() || consecutiveFails >= 3 || (Date.now() - refineStartTs > refineBudgetMs)) { ok = false; break; }
+                const mid = (lo + hi) / 2;
+                const hit = await probePresent(mid);
+                if (hit === null) { ok = false; break; }
+                if (hit) lo = mid; else hi = mid;
+              }
+              if (ok) {
+                const refinedEnd = Math.round(((lo + hi) / 2) * 100) / 100;
+                ev.end = Math.min(duration, Math.max(ev.start + minKeep, Math.min(origEnd, refinedEnd)));
+              }
+            }
+          }
+          if (ev.start < prevZoneEnd) ev.start = prevZoneEnd;
+          if (ev.end < ev.start + minKeep) ev.end = Math.min(duration, Math.round((ev.start + minKeep) * 100) / 100);
+          lastEndByZone[zi] = ev.end;
+          delete ev._mask;
+          const now = Date.now();
+          if (now - lastRefineProgTs >= 250 || ei === events.length - 1) {
+            lastRefineProgTs = now;
+            const frac = (ei + 1) / events.length;
+            onProgress({ pct: 58 + frac * 1.0, stage: "正在细化字幕时间轴", detail: `${ei + 1} / ${events.length} 段` });
           }
         }
-        if (ev.end < duration) {
-          let lastPresent = null;
-          for (let t = ev.end - dt + step; t < ev.end - 0.001; t += step) {
-            if (await present(t)) lastPresent = t;
-          }
-          if (lastPresent !== null) ev.end = Math.round((lastPresent + step) * 100) / 100;
+        if (abortedRefine || consecutiveFails >= 3 || (Date.now() - refineStartTs > refineBudgetMs)) {
+          onLog("时间轴细化已触发超时/跳帧兜底，剩余片段保留粗扫时间");
         }
-        delete ev._mask;
       }
+    } catch (_) {
+      onLog("时间轴细化异常，已自动保留粗扫时间");
+    } finally {
       for (const ev of events) delete ev._mask;
+      cleanupHiddenVideo();
+    }
+
+    if (ctrl.isCancelled()) {
+      return { cancelled: true, duration, width: w, height: h, sampled, events: [], sheets: [], count: 0 };
     }
 
     if (roiBoxes.length > 1 && events.length) {

@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,6 +37,7 @@ PUBLIC_DIR = ROOT / "public"
 MAX_DURATION_SEC = 660
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 BILI_FALLBACK_COOKIE = "buvid3=00000000-0000-0000-0000-000000000000infoc;"
+_BILI_BUVID_CACHE = {"cookie": "", "expires_at": 0.0}
 # 允许验收测试用本地 Mock 上游替换（默认走真实官方域名）
 BILI_API_BASE = os.environ.get("VCS_BILI_API_BASE", "https://api.bilibili.com").rstrip("/")
 YT_BASE = os.environ.get("VCS_YT_BASE", "https://www.youtube.com").rstrip("/")
@@ -906,14 +908,39 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"ok": True, "text": text}, status)
 
     # ------------------------- /api/bili/* -------------------------
+    def _bili_buvid_cookie(self):
+        now = time.time()
+        if _BILI_BUVID_CACHE["cookie"] and now < _BILI_BUVID_CACHE["expires_at"]:
+            return _BILI_BUVID_CACHE["cookie"]
+        try:
+            status, _, raw = self.upstream_fetch(
+                f"{BILI_API_BASE}/x/frontend/finger/spi",
+                headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/", "Accept": "application/json, text/plain, */*"},
+                timeout=10.0,
+            )
+            data = json.loads(raw.decode("utf-8", errors="ignore"))
+            b3 = (data.get("data") or {}).get("b_3")
+            b4 = (data.get("data") or {}).get("b_4")
+            if b3:
+                cookie = f"buvid3={b3}" + (f"; buvid4={b4}" if b4 else "")
+                _BILI_BUVID_CACHE.update(cookie=cookie, expires_at=now + 6 * 3600)
+                return cookie
+        except Exception:
+            pass
+        return ""
+
     def _bili_headers(self, referer: str = "https://www.bilibili.com/"):
         cookie = (self.headers.get("X-Bili-Cookie") or "").strip()
+        if not re.search(r"(?:^|;\s*)buvid3=", cookie):
+            buvid = self._bili_buvid_cookie()
+            cookie = "; ".join(x for x in (cookie, buvid) if x) or BILI_FALLBACK_COOKIE
         return {
             "User-Agent": UA,
             "Referer": referer,
             "Accept": "application/json, text/plain, */*",
-            "Cookie": cookie or BILI_FALLBACK_COOKIE,
-        }, bool(cookie)
+            "Accept-Language": "zh-CN,zh;q=0.9",
+            "Cookie": cookie,
+        }, bool((self.headers.get("X-Bili-Cookie") or "").strip())
 
     def _fetch_bili_json(self, url: str, referer: str):
         headers, cookie_present = self._bili_headers(referer)

@@ -698,19 +698,48 @@ function extractUpstreamError(data) {
 // ---------------------------------------------------------------------------
 // Bilibili handlers
 // ---------------------------------------------------------------------------
-function biliHeaders(request, referer) {
+let biliBuvidCache = { cookie: "", expiresAt: 0 };
+async function getBiliBuvidCookie() {
+  if (biliBuvidCache.cookie && Date.now() < biliBuvidCache.expiresAt) return biliBuvidCache.cookie;
+  try {
+    const res = await fetch(`${BILI_API_BASE}/x/frontend/finger/spi`, {
+      headers: { "User-Agent": UA, Referer: "https://www.bilibili.com/", Accept: "application/json, text/plain, */*" },
+    });
+    const data = await res.json();
+    const b3 = data && data.data && data.data.b_3;
+    const b4 = data && data.data && data.data.b_4;
+    if (b3) {
+      biliBuvidCache = {
+        cookie: `buvid3=${b3}${b4 ? `; buvid4=${b4}` : ""}`,
+        expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+      };
+      return biliBuvidCache.cookie;
+    }
+  } catch (_) {}
+  return "";
+}
+
+async function biliHeaders(request, referer) {
   const cookie = (request.headers.get("x-bili-cookie") || "").trim();
   const h = {
     "User-Agent": UA,
     Referer: referer || "https://www.bilibili.com/",
     Accept: "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9",
   };
-  h["Cookie"] = cookie || BILI_FALLBACK_COOKIE;
+  // A fake all-zero buvid3 triggers Bilibili -412 risk control; always
+  // attach a real buvid3/buvid4 fingerprint unless the user cookie has one.
+  if (/(?:^|;\s*)buvid3=/.test(cookie)) {
+    h["Cookie"] = cookie;
+  } else {
+    const buvid = await getBiliBuvidCookie();
+    h["Cookie"] = [cookie, buvid].filter(Boolean).join("; ") || BILI_FALLBACK_COOKIE;
+  }
   return h;
 }
 
 async function fetchBili(url, request, referer) {
-  const res = await fetch(url, { headers: biliHeaders(request, referer) });
+  const res = await fetch(url, { headers: await biliHeaders(request, referer) });
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch (_) { data = { code: -1, message: "上游返回非 JSON" }; }

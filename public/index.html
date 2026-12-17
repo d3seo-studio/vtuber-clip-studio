@@ -609,24 +609,17 @@
         <div class="surface-card" id="biliCookieCard" style="margin-bottom:14px;border-color:var(--border-gold)">
           <div class="card-head">
             <h3>🅱️ B 站防撞车配置（推荐装助手脚本，免填 Cookie）</h3>
-            <span class="pw-badge">仅存浏览器 localStorage · 不写仓库不落日志</span>
+            <span class="pw-badge">无需填写任何 Cookie · 网页看不到你的登录凭证</span>
           </div>
           <div class="form-grid-2">
             <div>
-              <label class="field-label">
-                <span>SESSDATA 或完整 B 站 Cookie（带密码框小眼睛切换）</span>
-                <span class="muted small">仅保存在本机浏览器</span>
-              </label>
-              <div class="pw-cookie-wrap">
-                <input id="cfgBiliCookie" type="password" class="input full" autocomplete="off" spellcheck="false" placeholder="粘贴 SESSDATA=... 或完整 Cookie" />
-                <button id="btnToggleBiliCookie" type="button" class="pw-eye-btn" title="显示/隐藏 Cookie">👁</button>
+              <div class="muted small" style="line-height:1.8;margin-bottom:10px">
+                服务器 IP 已被 B 站风控拦截，填 SESSDATA 也连不上，已取消该入口。装好右边油猴助手后，查重走你自己的网络与浏览器登录态；没装时可用卡片上的「🔍 去B站搜同名」手动查重。
               </div>
               <div class="pw-toolbar-row" style="margin-top:8px">
                 <button id="btnTestBiliNav" class="btn primary">🧪 测试 B 站登录态</button>
-                <button id="btnSaveBiliCookie" class="btn">💾 保存 Cookie</button>
-                <button id="btnClearBiliCookie" class="btn-mini btn-danger">清空</button>
               </div>
-              <div id="biliNavStatus" class="pw-cookie-status">尚未测试。填好 Cookie 后点「🧪 测试 B 站登录态」验证登录昵称/UID。</div>
+              <div id="biliNavStatus" class="pw-cookie-status">尚未测试。装好助手脚本后点「🧪 测试 B 站登录态」验证登录昵称/UID。</div>
             </div>
             <div>
               <div class="guide-box" style="margin-top:0;border-color:var(--border-gold)">
@@ -642,15 +635,6 @@
                   <li>下载 <a href="/download-helper.py" download style="color:var(--gold)">download-helper.py</a> 并双击运行，保持窗口开着；</li>
                   <li>回雷达卡片点「⬇️ yt-dlp下载」，视频自动下到 <code>下载/VTuberClipStudio</code>。助手只监听本机、只接受 YouTube 链接。</li>
                 </ol>
-                <div class="guide-h" style="color:var(--gold)">📖 备选：用 F12 拿到 SESSDATA 手动填（服务器 IP 被 B 站风控时可能无效）</div>
-                <ol style="margin:0;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
-                  <li>用电脑浏览器打开 <code>bilibili.com</code> 并登录你的 B 站账号；</li>
-                  <li>按键盘 <kbd class="pw-kbd">F12</kbd> 打开开发者工具 → 顶部选 <code>Application（应用）</code> → 左侧 <code>Storage → Cookies → https://www.bilibili.com</code>；</li>
-                  <li>找到名为 <code>SESSDATA</code> 的那一行，双击复制它的 Value（或直接复制整串 Cookie），粘贴到左边输入框，点「🧪 测试 B 站登录态」看到你的昵称即成功。</li>
-                </ol>
-                <div class="pw-radar-note" style="margin-top:8px">
-                  ⓘ Cookie 只保存在你本机浏览器 <code>localStorage</code>，前端只通过自定义请求头 <code>X-Bili-Cookie</code> 发给 <code>/api/bili/*</code>，服务端仅透传给 <code>api.bilibili.com</code>，<strong>不落盘、不打印日志</strong>；不填时会回退到基础 <code>buvid3</code> Cookie。
-                </div>
               </div>
             </div>
           </div>
@@ -844,10 +828,10 @@
 
   <script src="./js/catalog.js"></script>
   <script src="./js/storage.js"></script>
-  <script src="./js/proxy.js?v=20261217e"></script>
+  <script src="./js/proxy.js?v=20261217f"></script>
   <script src="./js/ass-builder.js"></script>
   <script src="./js/scanner-canvas.js"></script>
   <script src="./js/ai-pipeline.js"></script>
-  <script src="./js/app.js?v=20261217e"></script>
+  <script src="./js/app.js?v=20261217f"></script>
 </body>
 </html>

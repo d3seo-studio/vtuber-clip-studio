@@ -424,7 +424,7 @@
           saveRadarToStorage(state.radar);
           renderRadar();
           if (chk && chk.blocked) {
-            showLog(`⚠️ B 站查重被风控拦截（${chk.code}）`, `请在「🔌 AI 与 B 站配置」填写或更新 B 站 Cookie 后重试 · ${chk.message || "request was banned"}`);
+            showLog(`⚠️ B 站查重被风控拦截（${chk.code}）`, `请确认已安装 B站防撞车助手油猴脚本后重试 · ${chk.message || "request was banned"}`);
           } else {
             showLog("🛡️ 防撞车查重完成", `候选 ${btn.dataset.id} 已完成 B 站检索并保存结果`);
           }
@@ -804,7 +804,7 @@
         const hasHits = (c.bilibili_id_hits && c.bilibili_id_hits.length) || (c.bilibili_source_hits && c.bilibili_source_hits.length);
         if (!hasHits && !c.bili_check_code) {
           c.bili_check_code = biliBlockedCode;
-          c.bili_check_error = biliBlockedMsg || "B站接口风控拦截，请填写 Cookie";
+          c.bili_check_error = biliBlockedMsg || "B站接口风控拦截，请安装助手脚本";
         }
       }
     }
@@ -855,7 +855,7 @@
     const vtuberSet = new Set();
     for (const c of candidates) for (const v of (c.vtubers || [])) vtuberSet.add(v);
     const biliMsg = biliBlockedCode && !allPool.length
-      ? `⚠️ B站风控(${biliBlockedCode})未完成查重，请填 Cookie`
+      ? `⚠️ B站风控(${biliBlockedCode})未完成查重，请装助手脚本`
       : `B 站熟肉池 ${allPool.length} 条`;
     showLog("✅ 今日推荐已刷新", `共保留 ${candidates.length} 条候选（覆盖 ${vtuberSet.size}/${targets.length} 位追踪目标，全部 ≤ 11 分钟） · ${biliMsg}`);
     return payload;
@@ -1919,8 +1919,8 @@
 
   async function testBiliNav() {
     const statusEl = $("#biliNavStatus");
-    const rawInput = ($("#cfgBiliCookie") && $("#cfgBiliCookie").value.trim()) || "";
-    const cookie = S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput(rawInput) : rawInput;
+    if (S.setBiliCookie) S.setBiliCookie(""); // SESSDATA 入口已取消，清除旧缓存
+    const cookie = "";
     if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在测试 B 站登录态（优先走助手脚本）..."; }
     try {
       const data = await P.biliNav(cookie);

@@ -99,7 +99,7 @@ def check_html_ids():
     for css_cls in [".app-shell", ".sidebar", ".video-stage", ".sub-overlay", ".pw-lock-banner", ".pw-cookie-wrap"]:
         check(css_cls in css_txt, f"style.css 包含完整样式 {css_cls}")
     check(len(css_txt) > 20000, "style.css 含完整基础样式与轻量版样式", f"{len(css_txt)} bytes")
-    check('id="cfgBiliCookie"' in html and 'type="password"' in html.split('id="cfgBiliCookie"')[1][:200], "B 站 Cookie 密码输入框存在（小眼睛切换）")
+    check("cfgBiliCookie" not in html, "已取消 SESSDATA 填写入口")
     check("/bili-helper.user.js" in html and "Tampermonkey" in html, "页面含 B站防撞车助手油猴脚本安装引导")
     helper_js = (ROOT / "public" / "bili-helper.user.js").read_text(encoding="utf-8") if (ROOT / "public" / "bili-helper.user.js").exists() else ""
     check("GM_xmlhttpRequest" in helper_js and "vcs-bili-request" in helper_js and "api.bilibili.com" in helper_js, "油猴助手脚本存在且仅桥接 B 站接口")
@@ -107,7 +107,7 @@ def check_html_ids():
     html_no_ph = re.sub(r'placeholder="[^"]*"', "", html_no_code)
     check("SESSDATA=" not in html_no_ph, "HTML 中未写死任何真实 Cookie 值（仅 placeholder 提示）")
     check('id="btnTestBiliNav"' in html and "🧪 测试 B 站登录态" in html, "含「🧪 测试 B 站登录态」按钮")
-    check("X-Bili-Cookie" in html, "页面说明 X-Bili-Cookie 透传机制")
+    check("download-helper.py" in html, "页面含本地下载助手说明")
     check("B 站防撞车配置（推荐装助手脚本，免填 Cookie）" in html, "页面含「🅱️ B 站防撞车配置（推荐装助手脚本，免填 Cookie）」卡片")
     check("纯网页轻量版锁定 ≤ 11 分钟切片" in html, "工作台醒目标注「纯网页轻量版锁定 ≤ 11 分钟切片」")
     check("绝不包含自动投稿" in html, "明确声明绝不包含自动投稿")

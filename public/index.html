@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VTuber Clip Studio Pure-Web · 纯网页 AI 轻量版</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar">
+      <div class="sb-brand">
+        <div class="sb-logo">🎬</div>
+        <div>
+          <div class="sb-title">Clip Studio</div>
+          <div class="sb-sub">纯网页 · 纯 AI 轻量版</div>
+        </div>
+      </div>
+
+      <div class="sb-group">AI 接口</div>
+      <nav class="sb-nav">
+        <button class="nav-item nav-item-ai-primary" data-page="models"><span class="ico">🔌</span><span>AI 与 B 站配置</span><span id="aiConfigLamp" class="ai-lamp blink-yellow" title="尚未配置 API Key，点击前往配置"></span></button>
+      </nav>
+
+      <div class="sb-group">日常工作</div>
+      <nav class="sb-nav">
+        <button class="nav-item active" data-page="radar"><span class="ico">📡</span><span>切片雷达</span></button>
+        <button class="nav-item" data-page="workbench"><span class="ico">✂️</span><span>熟肉工作台</span></button>
+      </nav>
+
+      <div class="sb-group">追踪与频道</div>
+      <nav class="sb-nav">
+        <button class="nav-item" data-page="targets"><span class="ico">🎭</span><span>管人图鉴 & 追踪</span><span id="navTargetCount" class="nav-pill">0</span></button>
+        <button class="nav-item" data-page="channels"><span class="ico">📺</span><span>喜欢 & 避雷频道</span></button>
+      </nav>
+
+      <div class="sb-group">系统配置</div>
+      <nav class="sb-nav">
+        <button class="nav-item" data-page="rules"><span class="ico">🎚️</span><span>筛选规则 & 译名表</span></button>
+        <button class="nav-item" data-page="custom_ai"><span class="ico">✨</span><span>自定义 AI 工具</span></button>
+      </nav>
+
+      <div id="sbCustomWrap" style="display:none">
+        <div class="sb-group">已固定功能</div>
+        <nav id="sbCustomNav" class="sb-nav"></nav>
+      </div>
+
+      <div class="sb-mode-box">
+        <div class="sb-mode-label">⚡ 纯 AI 识字模式</div>
+        <div class="sb-mode-grid">
+          <button type="button" class="sb-mode-btn active" data-mode="vision_api" title="纯视觉 AI 看图识字（最稳最准，不挑电脑）">全 AI 识字</button>
+          <button type="button" class="sb-mode-btn" data-mode="audio_asr" title="AI 听译：适合无字幕视频，浏览器解码 16kHz WAV 后送听译">AI 听译</button>
+          <button type="button" class="sb-mode-btn" data-mode="scan_only" title="只抽帧打轴，自己听译/手打字幕">只打轴</button>
+        </div>
+      </div>
+
+      <div class="sb-footer">
+        <div class="theme-dots" title="切换界面主题色与明暗底色">
+          <button id="btnToggleMode" class="btn-mini" style="padding:2px 6px;margin-right:auto" title="切换暗黑底/亮白底">🌙 暗</button>
+          <button class="t-dot" data-theme="gold"   style="background:#e4b960" title="鎏金曜石（默认）"></button>
+          <button class="t-dot" data-theme="cyan"   style="background:#4cc9f0" title="冰川青蓝"></button>
+          <button class="t-dot" data-theme="pink"   style="background:#f472b6" title="樱花绯粉"></button>
+          <button class="t-dot" data-theme="purple" style="background:#a78bfa" title="紫罗兰星云"></button>
+          <button class="t-dot" data-theme="green"  style="background:#34d399" title="翡翠翠绿"></button>
+        </div>
+        <button id="btnOpenNotice" class="btn-mini" style="width:100%;margin-bottom:6px;padding:6px">📢 使用公告 & 查重说明</button>
+        <button id="btnOpenSponsor" class="btn-mini" style="width:100%;margin-bottom:6px;padding:6px;border-color:var(--border-gold);color:var(--gold);font-weight:700">💝 赞助作者 / 求帮配置</button>
+        <div class="gpu-pill" id="proxyStatusBadge">🌐 代理检测中...</div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-view">
+      <!-- PAGE 1: RADAR -->
+      <section id="page-radar" class="page active">
+        <div class="page-header">
+          <div>
+            <h2>📡 今日推荐切片 <span class="pw-badge">纯网页 · 仅 ≤ 11 分钟</span></h2>
+            <div id="radarMeta" class="muted small">加载中...</div>
+          </div>
+          <div class="head-actions">
+            <label class="chip"><input type="checkbox" id="fltNoHit" /> 只看 B 站还没人做的</label>
+            <button id="btnRunRadar" class="btn primary">🔄 刷新今日推荐</button>
+          </div>
+        </div>
+        <div class="pw-lock-banner">
+          ⏱ <strong>11 分钟硬锁</strong>：本轻量版所有雷达候选均强制过滤 <code>duration_sec &gt; 660</code> 的切片，只保留可直接在浏览器里预览与烤字幕的短切片（≤ 11:00）。
+        </div>
+        <div id="radarSections" class="radar-sections"></div>
+      </section>
+
+      <!-- PAGE 2: WORKBENCH -->
+      <section id="page-workbench" class="page">
+        <div class="page-header">
+          <div>
+            <h2>✂️ 双语熟肉工作台 <span class="pw-badge">纯网页轻量版锁定 ≤ 11 分钟切片</span></h2>
+            <div class="muted small">纯浏览器抽帧 · 纯 AI 识字/听译/翻译 · 实时叠字预览 · 导出 .ass / .srt</div>
+          </div>
+          <div class="head-actions">
+            <select id="projectSelect" class="select wide"></select>
+            <input id="filePickerInput" type="file" accept="video/*,.mp4,.mkv,.webm,.mov" style="display:none" />
+            <button id="btnPickLocalFile" class="btn primary">📂 选择本地视频</button>
+            <button id="btnOpenSponsorTop" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)" title="赞助作者 / 求帮配置本地工作流 / 代烤服务">💝 赞助 / 求帮配置</button>
+          </div>
+        </div>
+
+        <div class="pw-lock-banner" id="wbDurationLockBanner">
+          ⏱ <strong>纯网页轻量版锁定 ≤ 11 分钟（660 秒）切片</strong>：导入/拖入本地视频时会在 loadedmetadata 校验时长，超过 11:00 将直接拦截；浏览器内不做整片压制，导出 ASS/SRT 后可用任意第三方工具或 B 站投稿台手动合成（<strong>绝不包含自动投稿</strong>）。
+        </div>
+
+        <div class="action-bar">
+          <div class="mode-group">
+            <select id="ocrModeSelect" class="select">
+              <option value="vision_api" selected>⚡ 纯视觉 AI 识字（推荐 · 拼图送视觉 AI 识字翻译）</option>
+              <option value="audio_asr">🎧 AI 听译（无字幕视频 · 16kHz WAV 听写）</option>
+              <option value="scan_only">✍️ 只打轴 / 手打字幕（只切时间轴，边听边写）</option>
+            </select>
+            <select id="scanModeSelect" class="select" title="仅用于抽帧时间段合并的画面变化阈值预设">
+              <option value="auto">画面差分：自动平衡（推荐）</option>
+              <option value="white_outline">画面差分：灵敏（浅色字）</option>
+              <option value="dark_outline">画面差分：抗噪（深色字）</option>
+            </select>
+            <select id="wbRoiPreset" class="select" title="切换扫描区域预设（自动保存）">
+              <option value="wide_bottom">扫区：底边栏扫</option>
+              <option value="full_frame">扫区：全屏扫</option>
+              <option value="custom">扫区：自定义</option>
+            </select>
+            <select id="wbScanFps" class="select" title="抽帧帧率 1~10 fps">
+              <option value="1">抽帧：1 fps</option>
+              <option value="2" selected>抽帧：2 fps（默认）</option>
+              <option value="3">抽帧：3 fps</option>
+              <option value="5">抽帧：5 fps</option>
+              <option value="8">抽帧：8 fps</option>
+              <option value="10">抽帧：10 fps</option>
+            </select>
+            <button id="btnWbOpenScanSettings" class="btn-mini" title="展开/收起抽帧与扫区高级设置">⚙️ 抽帧/扫区设置</button>
+          </div>
+          <div class="btn-group">
+            <button id="btnScan" class="btn">① 提取字幕</button>
+            <button id="btnTranslate" class="btn primary">② AI 翻译 & 自动查错</button>
+            <button id="btnSaveSubs" class="btn">💾 保存修改</button>
+            <button id="btnExportAss" class="btn">⬇️ 导出 .ass</button>
+            <button id="btnExportSrt" class="btn">⬇️ 导出 .srt</button>
+          </div>
+        </div>
+
+        <!-- Advanced scan / ROI settings (collapsible) -->
+        <div id="wbScanSettingsPanel" class="surface-card pw-hidden" style="margin-bottom:12px">
+          <div class="card-head">
+            <h3>⚙️ 浏览器抽帧与扫区设置（1~10 fps · 最多 6 个 16:9 拖拽矩形）</h3>
+            <span id="hcRoiZoneSummary" class="muted small">共 1 个扫描区 · 可拖拽移动或拉边角缩放</span>
+          </div>
+          <div class="rules-grid">
+            <div>
+              <label class="field-label">抽帧帧率（1 ~ 10 fps，越大越密）</label>
+              <div class="fps-row">
+                <input id="hcScanFpsRange" type="range" min="1" max="10" value="2" style="flex:1;accent-color:var(--gold)" />
+                <input id="hcScanFps" type="number" min="1" max="10" class="input" style="width:76px;text-align:center" value="2" />
+                <span class="muted small">帧/秒 (fps)</span>
+              </div>
+              <div class="fps-presets">
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="1">1 fps 极省</button>
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="2">2 fps 默认</button>
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="5">5 fps 精准</button>
+                <button type="button" class="btn-mini hc-fps-btn" data-fps="10">10 fps 逐帧级</button>
+              </div>
+              <div class="form-grid-2" style="margin-top:10px">
+                <div>
+                  <label class="field-label">过滤瞬时闪烁最短时长（秒）</label>
+                  <input id="hcMinSubDur" type="number" step="0.05" min="0.08" max="2.0" class="input full" value="0.25" />
+                </div>
+                <div style="display:flex;align-items:flex-end;padding-bottom:2px">
+                  <label class="chip" style="width:100%"><input type="checkbox" id="hcDedupAdj" checked /> 自动合并相邻相同/打字机重复句</label>
+                </div>
+              </div>
+              <div class="form-grid-2" style="margin-top:8px">
+                <div>
+                  <label class="field-label">像素差分阈值（0.01~0.15，越大越省）</label>
+                  <input id="hcDiffThreshold" type="number" step="0.005" min="0.005" max="0.2" class="input full" value="0.035" />
+                </div>
+                <div>
+                  <label class="field-label">最大拼图行数（20~25）</label>
+                  <input id="hcSheetRows" type="number" min="4" max="25" class="input full" value="25" />
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="field-label">扫区预设</label>
+              <select id="hcRoiPreset" class="select full">
+                <option value="wide_bottom">底边栏扫（默认 · 80~1840 × 750~1055，常规底部字幕）</option>
+                <option value="full_frame">全屏扫（40~1880 × 40~1040，满屏花字/多位置字幕）</option>
+                <option value="custom">自定义像素/多区域（可在下方画布拖拽或新增区）</option>
+              </select>
+              <div class="roi-toolbar">
+                <span class="muted small">16:9 画面扫描区实时示意（最多 6 个矩形，可拖拽移动与缩放）</span>
+                <div class="btn-group">
+                  <button type="button" id="btnAddRoiZone" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)">+ 新增扫描区</button>
+                  <button type="button" id="btnDelRoiZone" class="btn-mini btn-danger">🗑️ 删除当前区</button>
+                </div>
+              </div>
+              <div id="hcRoiPreviewStage" class="roi-preview-stage" title="1920×1080 画面扫描区实时示意（可直接拖拽移动与缩放）">
+                <div class="roi-preview-grid"></div>
+                <div id="hcRoiBoxesLayer"></div>
+              </div>
+              <div class="row-4" style="margin-top:8px">
+                <div><label class="field-label">左边界 X0</label><input id="hcRoiX0" type="number" class="input full" /></div>
+                <div><label class="field-label">右边界 X1</label><input id="hcRoiX1" type="number" class="input full" /></div>
+                <div><label class="field-label">上边界 Y0</label><input id="hcRoiY0" type="number" class="input full" /></div>
+                <div><label class="field-label">下边界 Y1</label><input id="hcRoiY1" type="number" class="input full" /></div>
+              </div>
+              <div class="search-row" style="margin-top:8px;margin-bottom:4px">
+                <input id="hcCustomRoiName" class="input" style="flex:1" placeholder="输入自定义区域名称（如：我的GTA布局）..." />
+                <button type="button" id="btnSaveCustomRoi" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)">💾 存为我的预设</button>
+              </div>
+              <div id="hcCustomRoiList" class="custom-roi-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Workbench Job Card -->
+        <div id="wbJobCard" class="job-card hidden">
+          <div class="job-card-top">
+            <div class="job-title-wrap">
+              <span id="wbJobStatusPill" class="tag yellow">运行中</span>
+              <strong id="wbJobTitle">正在处理...</strong>
+              <span id="wbJobStage" class="muted small"></span>
+            </div>
+            <div class="btn-group">
+              <span id="wbJobPct" class="job-pct">0%</span>
+              <button id="btnWbPause" class="btn-mini">⏸ 暂停</button>
+              <button id="btnWbCancel" class="btn-mini btn-danger">⏹ 取消</button>
+              <button id="btnWbVisionRecheck" class="btn-mini" style="display:none;border-color:var(--border-gold);color:var(--gold)" title="将勾选行（未勾选则自动取所有⚠️标黄行）的原图发给视觉 AI 精准重认">👁️ 视觉复核标黄/勾选行</button>
+              <button id="btnWbApplyRecheck" class="btn success" style="display:none" title="把视觉 AI 复核修正好的台词正式写入下方字幕轴">✅ 应用复核结果到字幕轴</button>
+              <button id="btnWbDiscardRecheck" class="btn-mini btn-danger" style="display:none" title="放弃本次视觉复核结果">丢弃复核</button>
+              <button id="btnWbToggleLogs" class="btn-mini">📋 日志</button>
+            </div>
+          </div>
+          <div class="prog-track"><div id="wbJobFill" class="prog-fill" style="width:0%"></div></div>
+          <div id="wbJobDetail" class="muted small" style="margin-top:5px"></div>
+          <pre id="wbJobLogs" class="job-logs hidden"></pre>
+        </div>
+
+        <!-- Detected contact sheets -->
+        <details id="sheetDetails" class="guide-box pw-hidden" style="margin-bottom:12px">
+          <summary>🖼️ 查看本次抽帧拼图（sheet_XX.jpg，编号对应字幕行）</summary>
+          <div id="sheetStrip" class="pw-sheet-strip"></div>
+        </details>
+
+        <div class="studio-split">
+          <div class="studio-left">
+            <div class="video-stage" id="videoStage">
+              <video id="videoPlayer" controls preload="metadata"></video>
+              <div id="liveSubtitleOverlay" class="sub-overlay" title="上下/左右拖拽直接调整字幕位置（双击重置，自动保存）"></div>
+              <div id="dropHint" class="drop-hint hidden">📂 松开鼠标即可导入本地视频（≤ 11 分钟）</div>
+              <div id="videoEmpty" class="empty-state">
+                <div>把电脑里的 <strong>MP4 / MKV / WebM 视频拖拽到这里</strong></div>
+                <div class="muted small" style="margin-top:6px">或点上方「📂 选择本地视频」浏览文件（纯网页轻量版仅接受 ≤ 11 分钟的切片）</div>
+              </div>
+            </div>
+
+            <!-- Live Subtitle Visual Tuner -->
+            <div class="tuner-bar">
+              <span class="muted small" style="color:var(--gold);font-weight:600">🎛️ 实时样式微调</span>
+              <label class="tuner-item">单行高度 <input id="wbMv1" type="number" class="input" style="width:68px;padding:3px 6px" /></label>
+              <label class="tuner-item">双行高度 <input id="wbMv2" type="number" class="input" style="width:68px;padding:3px 6px" /></label>
+              <label class="tuner-item">字号缩放
+                <select id="wbFontScale" class="select" style="padding:3px 6px">
+                  <option value="0.85">85%</option>
+                  <option value="1" selected>100%</option>
+                  <option value="1.15">115%</option>
+                  <option value="1.3">130%</option>
+                </select>
+              </label>
+              <label class="chip" style="padding:3px 8px"><input type="checkbox" id="wbSubBg" /> 预览加半透明底</label>
+              <label class="chip" style="padding:3px 8px"><input type="checkbox" id="wbAutoFont" checked /> 🔤 仿原字体风格</label>
+            </div>
+
+            <div class="surface-card" style="margin-top:14px;">
+              <div class="card-head">
+                <h3>📦 B 站投稿素材 5 件套（手动上传，绝不自动投稿）</h3>
+                <span id="projectDirText" class="muted small"></span>
+              </div>
+              <div class="delivery-grid">
+                <div>
+                  <label class="field-label">原标题直译 & 防标题党备选标题</label>
+                  <div id="titlesList" class="copy-list"><span class="muted small">运行「② AI 翻译 & 自动查错」后自动生成</span></div>
+                </div>
+                <div>
+                  <label class="field-label">固定 3 行简介 <button class="btn-mini" id="btnCopyBio">复制</button></label>
+                  <textarea id="bioOutput" class="textarea" rows="3"></textarea>
+                </div>
+                <div>
+                  <label class="field-label">内容时间轴分段 & 推荐 Tag <button class="btn-mini" id="btnCopyTags">复制</button></label>
+                  <textarea id="timelineOutput" class="textarea" rows="3" placeholder="复检后自动生成..."></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface-card studio-right">
+            <div class="card-head">
+              <div><strong>字幕时间轴</strong> <span id="subStats" class="muted small">0 条</span></div>
+              <div class="btn-group">
+                <label class="chip"><input type="checkbox" id="fltWarnOnly" /> 仅看 ⚠️ 警告</label>
+                <button id="btnVisionRecheck" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)" title="将勾选行（未勾选则自动取所有⚠️标黄行）的原图发给视觉 AI 精准重认">👁️ 视觉复核标黄/勾选行</button>
+                <button id="btnMergeDupSubs" class="btn-mini" title="合并相邻相同或分段打字机式重复字幕">🔗 合并重复句</button>
+                <button id="btnAddSub" class="btn-mini">+ 加一行</button>
+                <button id="btnClearSubs" class="btn-mini btn-danger" title="清空当前字幕区（自动缓存一次，可随时撤回）">🗑️ 清空</button>
+                <button id="btnUndoClearSubs" class="btn-mini" style="display:none;border-color:var(--border-gold);color:var(--gold)" title="恢复刚才清空前的字幕">↩️ 撤回清空</button>
+              </div>
+            </div>
+            <!-- Selected-Rows Custom Style & Timeline Alignment Bar -->
+            <div class="style-editor-bar">
+              <span id="selCountBadge" class="muted small" style="color:var(--gold);font-weight:600">勾选行改样式</span>
+              <select id="selFontFamily" class="select" style="max-width:155px;padding:3px 6px;font-size:12px" title="选择字体">
+                <option value="">默认字体</option>
+              </select>
+              <label class="tuner-item">字号<input id="selFontSize" type="number" class="input" style="width:52px;padding:3px 5px;font-size:12px" placeholder="64" /></label>
+              <label class="tuner-item">字色<input id="selPriColor" type="color" value="#ffffff" class="color-dot" /></label>
+              <label class="tuner-item">描边<input id="selOutColor" type="color" value="#141414" class="color-dot" /></label>
+              <button id="btnApplySelStyle" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)">✨ 应用样式</button>
+              <button id="btnResetSelStyle" class="btn-mini" title="清除自定义颜色/字体">重置</button>
+              <span style="opacity:0.25">|</span>
+              <button id="btnSnapStart" class="btn-mini" title="将选中行的开始时间对齐到当前播放画面">⏮ 起点对齐画面</button>
+              <button id="btnSnapEnd" class="btn-mini" title="将选中行的结束时间对齐到当前播放画面">⏭ 终点对齐画面</button>
+              <button id="btnShiftMinus" class="btn-mini" title="选中行整体提前 0.2 秒">-0.2s</button>
+              <button id="btnShiftPlus" class="btn-mini" title="选中行整体延后 0.2 秒">+0.2s</button>
+            </div>
+            <div class="sub-table-wrap">
+              <table class="sub-table">
+                <thead>
+                  <tr>
+                    <th style="width:28px"><input type="checkbox" id="chkAllSubs" title="全选/取消全选" /></th>
+                    <th style="width:36px">#</th>
+                    <th style="width:82px">时间</th>
+                    <th style="width:98px">配色/行</th>
+                    <th>原文 / 中文熟肉（点击时间跳转）</th>
+                  </tr>
+                </thead>
+                <tbody id="subTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 3: TARGETS -->
+      <section id="page-targets" class="page">
+        <div class="page-header">
+          <div>
+            <h2>🎭 管人图鉴 & 追踪目标</h2>
+            <div class="muted small">点击左侧头像卡片即可加入右侧追踪名单；内置 93 位 VSPO! / NIJISANJI 成员，头像本地直读零外链</div>
+          </div>
+          <div class="head-actions">
+            <button id="btnSaveTargets" class="btn primary">💾 保存追踪名单</button>
+          </div>
+        </div>
+
+        <div class="dual-pane">
+          <div class="surface-card pane-box">
+            <div class="pane-head">
+              <div class="info-banner">ⓘ 内置 VSPO! 全员 + 彩虹社热门成员，点击下方头像卡片即可快速加入或移出右侧追踪名单</div>
+              <div class="agency-pills" id="agencyPills">
+                <button class="btn-mini active-pill" data-agency="">全部</button>
+                <button class="btn-mini" data-agency="VSPO!">VSPO!</button>
+                <button class="btn-mini" data-agency="NIJISANJI">NIJISANJI</button>
+                <button class="btn-mini" data-agency="NIJISANJI EN">NIJISANJI EN</button>
+              </div>
+              <div class="search-row">
+                <input id="catalogFilter" class="input" style="flex:1" placeholder="搜图鉴成员名..." />
+              </div>
+            </div>
+            <div id="catalogGrid" class="portrait-grid"></div>
+          </div>
+
+          <div class="surface-card pane-box">
+            <div class="card-head">
+              <h3>⭐ 当前追踪目标（<span id="trackedCount">0</span> 位）</h3>
+              <span class="muted small">可单独开关「必须带原生字幕」与「仅抓日语标题」</span>
+            </div>
+            <div id="trackedGrid" class="tracked-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 4: FAVORITE & BLOCKED CHANNELS -->
+      <section id="page-channels" class="page">
+        <div class="page-header">
+          <div>
+            <h2>📺 喜欢 & 避雷切片频道</h2>
+            <div class="muted small">收藏高质量切片号优先蹲守；避雷常驻精翻大佬的短切频道防止撞车</div>
+          </div>
+          <div class="head-actions">
+            <button id="btnSaveChannels" class="btn primary">💾 保存频道偏好</button>
+          </div>
+        </div>
+
+        <div class="dual-pane">
+          <div class="surface-card pane-box">
+            <div class="card-head">
+              <h3>⭐ 喜欢的切片频道（优先蹲守）</h3>
+            </div>
+            <div class="search-row" style="margin-bottom:12px">
+              <input id="favChInput" class="input" style="flex:1" placeholder="输入频道名或 @handle..." />
+              <button id="btnAddFavCh" class="btn primary">+ 添加</button>
+            </div>
+            <div id="favChList" class="channel-list"></div>
+          </div>
+
+          <div class="surface-card pane-box">
+            <div class="card-head">
+              <h3>🚫 避雷切片频道（防撞车跳过）</h3>
+              <div class="btn-group">
+                <span class="muted small">跳过短切 ≤</span>
+                <input id="cfgExclShortSec" type="number" class="input" style="width:74px;padding:4px 8px" value="180" />
+                <span class="muted small">秒</span>
+              </div>
+            </div>
+            <div class="search-row" style="margin-bottom:12px">
+              <input id="blkChInput" class="input" style="flex:1" placeholder="输入不想撞车的切片频道名或 @handle..." />
+              <button id="btnAddBlkCh" class="btn">+ 加入避雷</button>
+            </div>
+            <div id="blkChList" class="channel-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 5: RULES & GLOSSARY -->
+      <section id="page-rules" class="page">
+        <div class="page-header">
+          <div>
+            <h2>🎚️ 筛查规则、字幕样式与术语表</h2>
+            <div class="muted small">雷达筛查窗口、时长门槛（硬锁 ≤ 660 秒）、字幕离底高度与固定译名表均在此可视化配置</div>
+          </div>
+          <div class="head-actions">
+            <button id="btnSaveRules" class="btn primary">💾 保存全部规则</button>
+          </div>
+        </div>
+
+        <div class="rules-grid">
+          <div class="surface-card">
+            <h3>⏱️ 切片筛查时间范围与时长门槛</h3>
+            <div class="pw-lock-banner" style="margin-top:8px">
+              ⏱ <strong>时长硬锁</strong>：上限固定为 <strong>660 秒（11:00）</strong>，不允许设置更大值，超过 660 秒的视频不会出现在雷达与工作台。
+            </div>
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label">筛查时间范围（最近几天）</label>
+                <select id="cfgWindowDays" class="select full">
+                  <option value="1">最近 24 小时（1 天）</option>
+                  <option value="3">最近 3 天</option>
+                  <option value="7">最近 7 天（推荐）</option>
+                  <option value="14">最近 14 天</option>
+                  <option value="30">最近 30 天</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">每日精选配额（条）</label>
+                <input id="cfgDailyQuota" type="number" class="input full" />
+              </div>
+              <div>
+                <label class="field-label">最短时长（秒，15=含 Shorts）</label>
+                <input id="cfgMinDur" type="number" class="input full" />
+              </div>
+              <div>
+                <label class="field-label">最长时长（秒，硬锁 ≤ 660）</label>
+                <input id="cfgMaxDur" type="number" class="input full" min="15" max="660" maxlength="3" />
+              </div>
+              <div>
+                <label class="field-label">最低切片号粉丝数</label>
+                <input id="cfgMinSubs" type="number" class="input full" />
+              </div>
+              <div>
+                <label class="field-label">低粉爆款兜底播放量</label>
+                <input id="cfgMinViews" type="number" class="input full" />
+              </div>
+            </div>
+            <div class="switch-list">
+              <label class="chip"><input type="checkbox" id="cfgIncludeShorts" /> 纳入 YouTube Shorts 短视频</label>
+              <label class="chip"><input type="checkbox" id="cfgReqHardsub" /> 日语多人切（≥3人）必须带原生硬字幕</label>
+              <label class="chip"><input type="checkbox" id="cfgMarkDanmaku" /> 帧图自动标注 💬 原生滚动弹幕</label>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <h3>🎨 字幕排版与固定简介</h3>
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label">B 站投稿标准字体</label>
+                <select id="cfgFontPreset" class="select full">
+                  <option value="Noto Sans SC Black">Noto Sans SC Black（B 站熟肉标准粗黑 · 推荐）</option>
+                  <option value="Noto Sans SC">Noto Sans SC（思源黑体）</option>
+                  <option value="Source Han Sans CN Bold">Source Han Sans CN Bold（思源黑体 CN 粗体）</option>
+                  <option value="Microsoft YaHei Bold">Microsoft YaHei Bold（微软雅黑粗体 · 免装）</option>
+                  <option value="SimHei">SimHei（黑体 · 免装）</option>
+                  <option value="__custom__">🔓 解锁自定义字体...</option>
+                </select>
+                <div id="cfgFontCustomWrap" style="display:none;margin-top:6px">
+                  <input id="cfgFontName" list="systemFontsList" class="input full" placeholder="输入或选择字体名" />
+                  <datalist id="systemFontsList"></datalist>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">你自己的 B 站 UP 主名（防误判撞车，查重会标 own）</label>
+                <input id="cfgOwnBili" class="input full" placeholder="例如：你的B站昵称" />
+              </div>
+            </div>
+            <div class="row-3">
+              <div><label class="field-label">单行字幕离底高度</label><input id="cfgMv1" type="number" class="input full" /></div>
+              <div><label class="field-label">双行字幕离底高度</label><input id="cfgMv2" type="number" class="input full" /></div>
+              <div><label class="field-label">大字字幕离底高度</label><input id="cfgMvBig" type="number" class="input full" /></div>
+            </div>
+            <label class="field-label">固定 B 站简介模板（支持 {url} 和 {orig_title}）</label>
+            <textarea id="cfgBioTpl" class="textarea" rows="4"></textarea>
+          </div>
+
+          <div class="surface-card span-2">
+            <div class="card-head">
+              <h3>🔥 自定义关注话题目标（如新 GTA 服 / 大型联动 / 比赛）</h3>
+              <button id="btnAddSpecialRule" class="btn-mini">+ 新增关注话题</button>
+            </div>
+            <div class="info-banner" style="margin-bottom:10px">
+              ⓘ 自定义关注话题目标走「✨ 自定义 AI 工具 / 接口」进行筛选与整理——<strong>需先在「🔌 AI 与 B 站配置」填好可用 API 后才能使用本功能</strong>。
+            </div>
+            <div id="specialRulesList" class="glossary-list"></div>
+          </div>
+
+          <div class="surface-card span-2">
+            <div class="card-head">
+              <h3>📖 专有名词术语表（翻译强制遵守）</h3>
+              <button id="btnAddGlossaryRow" class="btn-mini">+ 新增一条译名</button>
+            </div>
+            <div id="glossaryList" class="glossary-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 6: MODELS & BILIBILI CONFIG -->
+      <section id="page-models" class="page">
+        <div class="page-header">
+          <div>
+            <h2>🔌 AI 与 B 站配置</h2>
+            <div class="muted small">顶部配好全局默认 API；下方 6 个环节可单独覆盖；B 站登录 Cookie 仅存本机浏览器 localStorage，用于防撞车查重</div>
+          </div>
+          <div class="head-actions">
+            <button id="btnSaveModels" class="btn primary">💾 保存配置</button>
+          </div>
+        </div>
+
+        <div class="surface-card" style="margin-bottom:14px;">
+          <div class="card-head">
+            <h3>🌐 全局默认接入（统一覆盖下方全部 6 个功能）</h3>
+            <span id="modelsStatus" class="muted small">下方 6 个环节默认全部跟随此处；想单独换模型再改下面对应卡片</span>
+          </div>
+          <div class="gateway-bar">
+            <input id="cfgDefUrl" class="input" style="flex:1.4;min-width:200px" placeholder="接口地址（可简写 deepseek / openrouter / 端口号）" />
+            <input id="cfgDefKey" type="password" class="input" style="flex:1;min-width:150px" placeholder="API Key" />
+            <input id="cfgDefModel" list="fetchedModelsList" class="input" style="flex:0.8;min-width:130px" placeholder="默认模型" />
+            <button id="btnFetchModels" class="btn primary">🔍 连接并拉取模型</button>
+          </div>
+          <div class="pw-toolbar-row" style="margin-top:10px">
+            <span class="muted small">请求路由：</span>
+            <select id="cfgProxyMode" class="select" style="padding:4px 8px">
+              <option value="proxy" selected>🌐 走内置代理（推荐 · 免 CORS / 可配 Worker）</option>
+              <option value="direct">⚡ 直连官方接口（CORS fallback · 仅支持允许跨域的接口）</option>
+            </select>
+            <span class="muted small">自定义代理 Base URL（独立部署 Worker 时填写，同源 Pages 留空）：</span>
+            <input id="cfgProxyBase" class="input" style="flex:1;min-width:220px" placeholder="https://xxx.workers.dev（留空=同源 /api/*）" />
+          </div>
+          <datalist id="fetchedModelsList"></datalist>
+
+          <details class="guide-box" open>
+            <summary>📖 不会填？3 步大白话教程（点我展开/收起）</summary>
+            <div class="guide-grid">
+              <div class="guide-col">
+                <div class="guide-h">🌟 方法一：任意 OpenAI 兼容 API</div>
+                <ol>
+                  <li>不管你用的是 <strong>OpenAI、DeepSeek、硅基流动、OpenRouter 还是任意第三方中转站</strong>，只要兼容 OpenAI 格式都能直接接入；</li>
+                  <li>把平台给你的 <strong>接口地址</strong> 和 <strong>API Key</strong> 粘进来（常用站也可直接简写如 <code>deepseek</code> / <code>openrouter</code>）；</li>
+                  <li>点 <strong>「🔍 连接并拉取模型」</strong> 就能下拉选用该平台全部模型，点右上角保存即可！</li>
+                </ol>
+              </div>
+              <div class="guide-col">
+                <div class="guide-h">🌐 方法二：代理怎么走（零构建部署）</div>
+                <ol>
+                  <li>部署到 Cloudflare Pages 后，同域 <code>/api/*</code> 开箱即用，「自定义代理 Base URL」留空即可；</li>
+                  <li>如果单独部署了 Worker，把 Worker 地址（如 <code>https://xxx.workers.dev</code>）填到上面的「自定义代理 Base URL」；</li>
+                  <li>代理只做转发与 SSRF 防护，<strong>不记录 API Key、不落盘</strong>，全部保存在你本机浏览器。</li>
+                </ol>
+              </div>
+              <div class="guide-col">
+                <div class="guide-h">🧪 方法三：先测通再用</div>
+                <ol>
+                  <li>先点 <strong>「🔍 连接并拉取模型」</strong> 确认 API 能通；</li>
+                  <li>下方填入 <strong>B 站登录 Cookie</strong> 并点「🧪 测试 B 站登录态」确认查重接口可用；</li>
+                  <li>保存后即可在雷达与工作台使用。</li>
+                </ol>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Bilibili login cookie card -->
+        <div class="surface-card" id="biliCookieCard" style="margin-bottom:14px;border-color:var(--border-gold)">
+          <div class="card-head">
+            <h3>🅱️ B 站登录 Cookie 配置（防撞车查重专用）</h3>
+            <span class="pw-badge">仅存浏览器 localStorage · 不写仓库不落日志</span>
+          </div>
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label">
+                <span>SESSDATA 或完整 B 站 Cookie（带密码框小眼睛切换）</span>
+                <span class="muted small">仅保存在本机浏览器</span>
+              </label>
+              <div class="pw-cookie-wrap">
+                <input id="cfgBiliCookie" type="password" class="input full" autocomplete="off" spellcheck="false" placeholder="粘贴 SESSDATA=... 或完整 Cookie" />
+                <button id="btnToggleBiliCookie" type="button" class="pw-eye-btn" title="显示/隐藏 Cookie">👁</button>
+              </div>
+              <div class="pw-toolbar-row" style="margin-top:8px">
+                <button id="btnTestBiliNav" class="btn primary">🧪 测试 B 站登录态</button>
+                <button id="btnSaveBiliCookie" class="btn">💾 保存 Cookie</button>
+                <button id="btnClearBiliCookie" class="btn-mini btn-danger">清空</button>
+              </div>
+              <div id="biliNavStatus" class="pw-cookie-status">尚未测试。填好 Cookie 后点「🧪 测试 B 站登录态」验证登录昵称/UID。</div>
+            </div>
+            <div>
+              <div class="guide-box" style="margin-top:0;border-color:var(--border-gold)">
+                <div class="guide-h" style="color:var(--gold)">📖 大白话 3 步：用 F12 拿到 SESSDATA</div>
+                <ol style="margin:0;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
+                  <li>用电脑浏览器打开 <code>bilibili.com</code> 并登录你的 B 站账号；</li>
+                  <li>按键盘 <kbd class="pw-kbd">F12</kbd> 打开开发者工具 → 顶部选 <code>Application（应用）</code> → 左侧 <code>Storage → Cookies → https://www.bilibili.com</code>；</li>
+                  <li>找到名为 <code>SESSDATA</code> 的那一行，双击复制它的 Value（或直接复制整串 Cookie），粘贴到左边输入框，点「🧪 测试 B 站登录态」看到你的昵称即成功。</li>
+                </ol>
+                <div class="pw-radar-note" style="margin-top:8px">
+                  ⓘ Cookie 只保存在你本机浏览器 <code>localStorage</code>，前端只通过自定义请求头 <code>X-Bili-Cookie</code> 发给 <code>/api/bili/*</code>，服务端仅透传给 <code>api.bilibili.com</code>，<strong>不落盘、不打印日志</strong>；不填时会回退到基础 <code>buvid3</code> Cookie。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-label" style="margin:6px 2px 8px;font-size:12.5px;color:var(--muted)">
+          <span>🧩 <strong>分环节微调（可选）</strong>：默认全部跟随上方「全局默认接入」，只有想给某个环节单独换别家 API 时才需改动下方卡片</span>
+        </div>
+        <div id="slotsContainer" class="row-2"></div>
+      </section>
+
+      <!-- PAGE 7: CUSTOM AI EXTENSION WORKSHOP -->
+      <section id="page-custom_ai" class="page">
+        <div class="page-header">
+          <div>
+            <h2>✨ 自定义 AI 工坊（自由扩展你自己的功能）</h2>
+            <div class="muted small">把任意自定义 Prompt 保存成快捷按钮，随时一键调用</div>
+          </div>
+          <div class="head-actions">
+            <button id="btnNewCustomTool" class="btn">+ 新建自定义功能</button>
+            <button id="btnSaveCustomTools" class="btn primary">💾 保存工坊列表</button>
+          </div>
+        </div>
+
+        <div class="dual-pane" style="grid-template-columns: 0.72fr 1.35fr;">
+          <div class="surface-card pane-box">
+            <div class="card-head"><h3>🧩 我的自定义功能</h3></div>
+            <div id="customToolList" class="tracked-list"></div>
+          </div>
+
+          <div class="surface-card pane-box">
+            <div class="card-head">
+              <h3>🛠️ 功能编辑器 & 即时运行</h3>
+              <button id="btnRunCustomTool" class="btn primary">⚡ 立即运行</button>
+            </div>
+            <div class="form-grid-2">
+              <div><label class="field-label">功能名称</label><input id="ctName" class="input full" placeholder="例如：生成 B 站置顶梗科普" /></div>
+              <div>
+                <label class="field-label">调用模型来源</label>
+                <select id="ctSlot" class="select full">
+                  <option value="custom_ai">复用：⑥ 自定义 AI 工坊接口</option>
+                  <option value="default">复用：全局默认网关</option>
+                  <option value="radar_dedup">复用：雷达语义查重模型</option>
+                  <option value="translate">复用：字幕翻译模型</option>
+                  <option value="long_audit">复用：长文复检模型</option>
+                  <option value="custom">✍️ 本功能独立填写 API</option>
+                </select>
+              </div>
+            </div>
+            <div class="toggle-row">
+              <label class="toggle-item">
+                <span>启用此功能</span>
+                <span class="switch"><input type="checkbox" id="ctEnabled" /><span class="slider"></span></span>
+              </label>
+              <label class="toggle-item">
+                <span>插入左侧边栏快捷入口</span>
+                <span class="switch"><input type="checkbox" id="ctPinSidebar" /><span class="slider"></span></span>
+              </label>
+            </div>
+            <div id="ctCustomApiRow" class="row-3" style="margin-top:8px;display:none">
+              <input id="ctApiUrl" class="input full" placeholder="独立 Base URL" />
+              <input id="ctApiKey" type="password" class="input full" placeholder="独立 API Key" />
+              <input id="ctApiModel" class="input full" placeholder="独立模型名" />
+            </div>
+            <label class="field-label">系统指令（System Prompt — 告诉 AI 这个功能该怎么干）</label>
+            <textarea id="ctSystemPrompt" class="textarea" rows="4"></textarea>
+            <div class="field-label">
+              <span>测试输入内容</span>
+              <label class="chip" style="padding:2px 8px"><input type="checkbox" id="ctAttachRadar" /> 自动附带今日雷达候选列表</label>
+            </div>
+            <textarea id="ctUserInput" class="textarea" rows="3" placeholder="粘贴切片台词、背景或你想处理的内容..."></textarea>
+            <label class="field-label">运行结果 <button class="btn-mini" id="btnCopyCtOut">复制结果</button></label>
+            <textarea id="ctOutput" class="textarea pw-tool-output" rows="8" readonly placeholder="点击右上角「⚡ 立即运行」查看 AI 输出..."></textarea>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Sponsor & Local Workflow Help Modal -->
+  <div id="sponsorModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-size:22px">💝</span>
+          <div>
+            <h3 style="margin:0;color:var(--gold);font-size:16px">💝 支持作者 &amp; 本地工作流配置 / 代烤服务</h3>
+            <div class="muted small">纯网页轻量版 · 赞助与人工服务（绝不自动投稿）</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="notice-block pw-sponsor-block">
+          <div class="notice-title">⚡ 赞助作者</div>
+          <p>如果这个工具帮到了你，欢迎<strong>赞助作者以支持加速更新软件切片</strong>。</p>
+          <div class="pw-sponsor-actions">
+            <a id="btnAfdianSponsor" class="pw-sponsor-btn primary" href="https://afdian.com/a/E1monk" target="_blank" rel="noopener noreferrer">⚡ 前往爱发电赞助作者</a>
+            <a id="linkAfdianHome" class="pw-sponsor-link" href="https://afdian.com/a/E1monk" target="_blank" rel="noopener noreferrer">爱发电主页：afdian.com/a/E1monk ↗</a>
+          </div>
+        </div>
+        <div class="notice-block pw-sponsor-block">
+          <div class="notice-title">🛠️ 实在懒得弄？作者帮你</div>
+          <div class="pw-sponsor-actions">
+            <button id="btnSponsorHelp" type="button" class="pw-sponsor-btn">实在懒得弄！作者你帮我</button>
+          </div>
+          <div id="sponsorHelpDetail" class="pw-sponsor-help hidden">
+            <p><strong>服务说明：</strong>支持帮忙配置本地工作流（无偿，需自备 AI 额度）或代烤点视频（有偿，毕竟是花的我真金白银的额度 😭）</p>
+            <p><strong>统一入口：</strong>直接前往作者爱发电主页即可 👇</p>
+            <div class="pw-sponsor-actions">
+              <a id="btnHelpAfdian" class="pw-sponsor-btn primary" href="https://afdian.com/a/E1monk" target="_blank" rel="noopener noreferrer">⚡ 打开爱发电主页（afdian.com/a/E1monk）</a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted small">感谢支持！本工具不含任何自动投稿/上传功能。</span>
+        <div class="btn-group">
+          <button id="btnCloseSponsor" class="btn primary">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entry Announcement Modal -->
+  <div id="noticeModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-size:22px">📢</span>
+          <div>
+            <h3 style="margin:0;color:var(--gold);font-size:16px">欢迎使用 VTuber Clip Studio Pure-Web</h3>
+            <div class="muted small">纯网页 · 纯 AI 轻量版 · 零本地重依赖 · 绝不自动投稿</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="notice-block">
+          <div class="notice-title">⚡ 一、这个版本是什么？</div>
+          <ul>
+            <li><strong>100% 纯网页前端</strong>：原生 HTML/CSS/JS，无 Node/npm 构建步骤，浏览器打开即可用；</li>
+            <li><strong>纯 AI 路线</strong>：抽帧与拼图在浏览器 Canvas 完成，识字/听译/翻译/润色全部走你配置的 AI 接口；</li>
+            <li><strong>锁定 ≤ 11 分钟切片</strong>：雷达与工作台双重硬锁 660 秒，只处理轻量短视频；</li>
+            <li><strong>零本地重依赖</strong>：已移除全部本地 OCR、显卡检测与压制、本机视频下载、本机路径导入与本机命令行桥接入口。</li>
+          </ul>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">🔍 二、B 站防撞车评判标准</div>
+          <p>本工具判定切片是否撞车，<strong>仅以以下 3 项重合为标准</strong>：</p>
+          <ul>
+            <li><strong>油管视频重合</strong>：B 站稿件简介/信息中精确匹配到同一条 YouTube 切片或元配信视频 ID；</li>
+            <li><strong>原直播标题重合</strong>：对应同一场原直播（元配信）的标题与内容；</li>
+            <li><strong>原标题重合</strong>：配置 AI 接口后，幕后自动比对原切片标题与 B 站近期熟肉是否重合。</li>
+          </ul>
+          <p class="muted small">配置 B 站登录 Cookie 后查重更准、更不易被限流；Cookie 只存本机浏览器 localStorage。</p>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">🚫 三、绝不包含 B 站自动投稿</div>
+          <p>本工具只生成字幕与「B 站投稿素材 5 件套」（标题/简介/时间轴/Tag），<strong>所有上传与投稿必须由你本人手动完成</strong>。</p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <label class="chip"><input type="checkbox" id="chkHideNotice" /> 下次进入不再自动弹出（可随时在左下角重看）</label>
+        <div class="btn-group">
+          <button id="btnNoticeGoModels" class="btn">🔌 先去配置 AI 与 B 站</button>
+          <button id="btnCloseNotice" class="btn primary">直接进入主页</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Job Log Bar -->
+  <footer id="logBar" class="log-bar hidden">
+    <div class="log-head">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span id="logTitle">运行中...</span>
+        <span id="logProgPct" class="muted small"></span>
+      </div>
+      <div class="btn-group">
+        <button id="btnLogPause" class="btn-mini hidden">⏸ 暂停</button>
+        <button id="btnLogCancel" class="btn-mini btn-danger hidden">⏹ 取消</button>
+        <button id="btnCloseLog" class="btn-mini">收起</button>
+      </div>
+    </div>
+    <div id="logProgTrack" class="prog-track hidden" style="margin-bottom:6px"><div id="logProgFill" class="prog-fill" style="width:0%"></div></div>
+    <pre id="logOutput"></pre>
+  </footer>
+
+  <!-- Lightweight Fade-out Toast Stack -->
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script src="./js/catalog.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/proxy.js"></script>
+  <script src="./js/ass-builder.js"></script>
+  <script src="./js/scanner-canvas.js"></script>
+  <script src="./js/ai-pipeline.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

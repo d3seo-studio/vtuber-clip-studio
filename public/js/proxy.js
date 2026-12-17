@@ -1,0 +1,321 @@
+/* VTuber Clip Studio Pure-Web · 统一代理调用层
+ * 所有对 AI 接口、B 站接口、YouTube 雷达的请求都经由这里：
+ *  - 同源 /api/*（Cloudflare Pages Functions 或 local_dev_server.py）
+ *  - 或自定义 Worker Base URL（例如 https://xxx.workers.dev）
+ *  - 当用户明确选择「直连官方接口(直连 CORS)」时，AI 请求可绕过代理直接 fetch。
+ * 纯原生 JS，无任何构建依赖。
+ */
+(function (global) {
+  "use strict";
+
+  const MAX_DURATION_SEC = 660;
+
+  const URL_SHORTCUTS = {
+    deepseek: "https://api.deepseek.com/v1",
+    siliconflow: "https://api.siliconflow.cn/v1",
+    zhipu: "https://open.bigmodel.cn/api/paas/v4",
+    glm: "https://open.bigmodel.cn/api/paas/v4",
+    kimi: "https://api.moonshot.cn/v1",
+    moonshot: "https://api.moonshot.cn/v1",
+    minimax: "https://api.minimaxi.com/v1",
+    bailian: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    aliyun: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    openrouter: "https://openrouter.ai/api/v1",
+    groq: "https://api.groq.com/openai/v1",
+    ollama: "http://127.0.0.1:11434/v1",
+    lmstudio: "http://127.0.0.1:1234/v1",
+  };
+
+  function normalizeBaseUrl(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return "";
+    const low = s.toLowerCase();
+    if (URL_SHORTCUTS[low]) return URL_SHORTCUTS[low];
+    if (/^\d{4,5}$/.test(s)) return `http://127.0.0.1:${s}/v1`;
+    if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+    return s.replace(/\/+$/, "");
+  }
+
+  function getProxyBase() {
+    try {
+      if (global.VCSStorage) return global.VCSStorage.getProxyBase();
+      const v = global.localStorage ? global.localStorage.getItem("vcs_proxy_base") : "";
+      return String(v || "").trim().replace(/\/+$/, "");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function buildProxyUrl(path) {
+    const base = getProxyBase();
+    const p = String(path || "").startsWith("/") ? path : "/" + path;
+    return base ? base + p : p;
+  }
+
+  function getBiliCookie() {
+    try {
+      if (global.VCSStorage) return global.VCSStorage.getBiliCookie();
+      return String(global.localStorage ? global.localStorage.getItem("vcs_bili_cookie") || "" : "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function parseResponse(res) {
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (_) {
+      data = { raw: text };
+    }
+    if (!res.ok) {
+      const msg = (data && (data.error || data.detail || data.message)) || `HTTP ${res.status}`;
+      const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data || {};
+  }
+
+  async function proxyFetch(path, opts) {
+    const o = opts || {};
+    const headers = Object.assign({}, o.headers || {});
+    const init = { method: o.method || "GET", headers };
+    if (o.json !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(o.json);
+    } else if (o.body !== undefined) {
+      init.body = o.body;
+    }
+    const res = await fetch(buildProxyUrl(path), init);
+    return parseResponse(res);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Health
+  // ---------------------------------------------------------------------------
+  async function health() {
+    return proxyFetch("/api/health");
+  }
+
+  // ---------------------------------------------------------------------------
+  // AI Proxy: /api/proxy/ai
+  // JSON mode: { base_url, path, api_key, method, payload }
+  // Multipart mode (audio transcriptions): FormData with base_url, path, api_key, file + extra fields
+  // ---------------------------------------------------------------------------
+  function isLocalBase(baseUrl) {
+    return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(String(baseUrl || ""));
+  }
+
+  async function aiChatRaw(opts) {
+    const o = opts || {};
+    const baseUrl = normalizeBaseUrl(o.base_url);
+    const apiKey = String(o.api_key || "").trim();
+    const model = String(o.model || "").trim();
+    const messages = o.messages || [];
+    const path = o.path || "/chat/completions";
+    const payload = Object.assign({ model, messages, temperature: o.temperature === undefined ? 0.2 : o.temperature }, o.extra || {});
+
+    if (!baseUrl) throw new Error("未填写 AI 接口 Base URL");
+    if (!model) throw new Error("未填写模型名");
+    if (!apiKey && !isLocalBase(baseUrl)) throw new Error("当前 AI 接口尚未填写 API Key，请前往「🔌 AI 与 B 站配置」填写");
+
+    const direct = String(o.proxy_mode || "proxy").toLowerCase() === "direct";
+    if (direct) {
+      const res = await fetch(baseUrl.replace(/\/+$/, "") + path, {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        body: JSON.stringify(payload),
+      });
+      const data = await parseResponse(res);
+      if (o.returnFull) return data;
+      const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      if (typeof c !== "string") throw new Error("AI 返回格式异常（缺少 choices[0].message.content）");
+      return c;
+    }
+
+    const data = await proxyFetch("/api/proxy/ai", {
+      method: "POST",
+      json: { base_url: baseUrl, path, api_key: apiKey, method: o.method || "POST", payload: o.method === "GET" ? undefined : payload, query: o.query },
+    });
+    if (o.returnFull) return data;
+    const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (typeof c !== "string") {
+      // Some gateways wrap differently; keep raw text as fallback
+      if (data && typeof data.content === "string") return data.content;
+      if (data && typeof data.raw === "string") return data.raw;
+      throw new Error("AI 返回格式异常（缺少 choices[0].message.content）");
+    }
+    return c;
+  }
+
+  async function aiChat(opts) {
+    return aiChatRaw(opts);
+  }
+
+  async function fetchModels(opts) {
+    const o = opts || {};
+    const baseUrl = normalizeBaseUrl(o.base_url);
+    const apiKey = String(o.api_key || "").trim();
+    if (!baseUrl) throw new Error("请先填写 Base URL");
+    const direct = String(o.proxy_mode || "proxy").toLowerCase() === "direct";
+    let data;
+    if (direct) {
+      const res = await fetch(baseUrl + "/models", {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      });
+      data = await parseResponse(res);
+    } else {
+      data = await proxyFetch("/api/proxy/ai", {
+        method: "POST",
+        json: { base_url: baseUrl, path: "/models", api_key: apiKey, method: "GET" },
+      });
+    }
+    const rawList = Array.isArray(data) ? data : (data && (data.data || data.models)) || [];
+    const models = Array.from(new Set(
+      rawList.map((m) => (m && typeof m === "object" ? String(m.id || "") : String(m || ""))).filter(Boolean)
+    )).sort();
+    return { ok: true, count: models.length, models };
+  }
+
+  async function aiTranscribe(opts) {
+    const o = opts || {};
+    const baseUrl = normalizeBaseUrl(o.base_url);
+    const apiKey = String(o.api_key || "").trim();
+    const model = String(o.model || "").trim();
+    const blob = o.blob;
+    if (!baseUrl) throw new Error("未填写听译接口 Base URL");
+    if (!model) throw new Error("未填写听译模型名");
+    if (!blob) throw new Error("缺少音频数据");
+    const filename = o.filename || "audio.wav";
+    const responseFormat = o.response_format || "verbose_json";
+    const direct = String(o.proxy_mode || "proxy").toLowerCase() === "direct";
+
+    if (direct) {
+      const fd = new FormData();
+      fd.append("file", blob, filename);
+      fd.append("model", model);
+      fd.append("response_format", responseFormat);
+      if (o.prompt) fd.append("prompt", o.prompt);
+      const res = await fetch(baseUrl + "/audio/transcriptions", {
+        method: "POST",
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+        body: fd,
+      });
+      return parseResponse(res);
+    }
+
+    const fd = new FormData();
+    fd.append("base_url", baseUrl);
+    fd.append("path", "/audio/transcriptions");
+    fd.append("api_key", apiKey);
+    fd.append("model", model);
+    fd.append("response_format", responseFormat);
+    if (o.prompt) fd.append("prompt", o.prompt);
+    fd.append("file", blob, filename);
+    const res = await fetch(buildProxyUrl("/api/proxy/ai"), { method: "POST", body: fd });
+    return parseResponse(res);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bilibili proxy: /api/bili/nav, /api/bili/search, /api/bili/view
+  // Cookie is sent as X-Bili-Cookie header (never in URL or logs).
+  // ---------------------------------------------------------------------------
+  function biliHeaders(cookie) {
+    const c = String(cookie === undefined ? getBiliCookie() : cookie || "").trim();
+    return c ? { "X-Bili-Cookie": c } : {};
+  }
+
+  async function biliNav(cookie) {
+    return proxyFetch("/api/bili/nav", { method: "GET", headers: biliHeaders(cookie) });
+  }
+
+  async function biliSearch(keyword, opts) {
+    const o = opts || {};
+    const params = new URLSearchParams();
+    params.set("keyword", String(keyword || ""));
+    if (o.page) params.set("page", String(o.page));
+    if (o.pageSize) params.set("page_size", String(o.pageSize));
+    if (o.order) params.set("order", String(o.order));
+    return proxyFetch(`/api/bili/search?${params.toString()}`, {
+      method: "GET",
+      headers: biliHeaders(o.cookie),
+    });
+  }
+
+  async function biliView(bvid, opts) {
+    const o = opts || {};
+    const params = new URLSearchParams();
+    params.set("bvid", String(bvid || ""));
+    return proxyFetch(`/api/bili/view?${params.toString()}`, {
+      method: "GET",
+      headers: biliHeaders(o.cookie),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // YouTube radar / resolve via pure fetch HTML parsing
+  // ---------------------------------------------------------------------------
+  async function ytRadar(opts) {
+    const o = opts || {};
+    const params = new URLSearchParams();
+    if (o.q || o.query) params.set("q", String(o.q || o.query));
+    if (o.max_duration_sec) params.set("max_duration_sec", String(Math.min(MAX_DURATION_SEC, Number(o.max_duration_sec))));
+    if (o.window_days) params.set("window_days", String(o.window_days));
+    if (o.include_shorts !== undefined) params.set("include_shorts", o.include_shorts ? "1" : "0");
+    if (o.limit) params.set("limit", String(o.limit));
+    const data = await proxyFetch(`/api/yt/radar?${params.toString()}`, { method: "GET" });
+    return sanitizeRadarPayload(data);
+  }
+
+  function sanitizeRadarPayload(data) {
+    if (!data || typeof data !== "object") return data;
+    if (Array.isArray(data.candidates)) data.candidates = filterDuration(data.candidates, MAX_DURATION_SEC);
+    if (Array.isArray(data.gta_hot_candidates)) data.gta_hot_candidates = filterDuration(data.gta_hot_candidates, MAX_DURATION_SEC);
+    if (!data.max_duration_sec || Number(data.max_duration_sec) > MAX_DURATION_SEC) data.max_duration_sec = MAX_DURATION_SEC;
+    return data;
+  }
+
+  async function ytResolve(urlOrId) {
+    const params = new URLSearchParams();
+    params.set("url", String(urlOrId || ""));
+    return proxyFetch(`/api/yt/resolve?${params.toString()}`, { method: "GET" });
+  }
+
+  function filterDuration(candidates, maxSec) {
+    const limit = Math.min(MAX_DURATION_SEC, Number(maxSec) || MAX_DURATION_SEC);
+    return (candidates || []).filter((c) => {
+      if (!c || typeof c !== "object") return false;
+      const d = Number(c.duration_sec);
+      if (!isFinite(d)) return true;
+      return d <= limit;
+    });
+  }
+
+  const Proxy = {
+    MAX_DURATION_SEC,
+    URL_SHORTCUTS,
+    normalizeBaseUrl,
+    getProxyBase,
+    buildProxyUrl,
+    getBiliCookie,
+    proxyFetch,
+    health,
+    aiChatRaw,
+    aiChat,
+    fetchModels,
+    aiTranscribe,
+    biliNav,
+    biliSearch,
+    biliView,
+    ytRadar,
+    ytResolve,
+    filterDuration,
+    sanitizeRadarPayload,
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = Proxy;
+  global.VCSProxy = Proxy;
+})(typeof window !== "undefined" ? window : globalThis);

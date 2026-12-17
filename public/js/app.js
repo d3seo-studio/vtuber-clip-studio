@@ -1,0 +1,2722 @@
+/* VTuber Clip Studio Pure-Web · 全站交互整合（纯原生 JS，零构建）
+ * 页面：切片雷达 / 熟肉工作台 / 管人图鉴 / 频道偏好 / 筛选规则&词表 / AI与B站配置 / 自定义AI工具
+ * 硬约束：雷达与工作台双重锁定 ≤ 660 秒（11 分钟）；绝不自动投稿。
+ */
+(function (global) {
+  "use strict";
+
+  const MAX_DURATION_SEC = 660;
+  const C = global.VCSCatalog || {};
+  const S = global.VCSStorage || {};
+  const P = global.VCSProxy || {};
+  const A = global.VCSAss || {};
+  const Scanner = global.VCSScanner || {};
+  const AI = global.VCSAi || {};
+
+  const $ = (s) => (typeof document !== "undefined" ? document.querySelector(s) : null);
+  const $$ = (s) => (typeof document !== "undefined" ? Array.from(document.querySelectorAll(s)) : []);
+
+  const state = {
+    palette: C.BASE_PALETTE || {},
+    config: null,
+    catalog: [],
+    agencyFilter: "",
+    radar: { candidates: [], gta_hot_candidates: [], generated_at: "" },
+    projects: [],
+    currentPid: null,
+    currentSubs: [],
+    selectedSubIds: new Set(),
+    currentMeta: null,
+    pendingRecheck: null,
+    lastClearedSubs: null,
+    fetchedGatewayModels: [],
+    selectedToolIdx: 0,
+    activeJob: null,
+    control: null,
+    currentVideoUrl: "",
+    currentVideoBlob: null,
+    health: {},
+    hcRois: [[80, 1840, 750, 1055]],
+    hcActiveZone: 0,
+  };
+
+  const ROI_PRESETS = Scanner.ROI_PRESETS || {
+    wide_bottom: [80, 1840, 750, 1055],
+    full_frame: [40, 1880, 40, 1040],
+  };
+
+  const ROI_PRESET_LABELS = Scanner.ROI_PRESET_LABELS || { wide_bottom: "宽屏区", full_frame: "全画面", custom: "自定义区" };
+
+  const SLOT_DEFS = [
+    { key: "radar_dedup", title: "① 📡 幕后内容查重与译标题", desc: "刷新推荐时自动比对 B 站防撞车" },
+    { key: "vision_ocr",  title: "② 👁️ 视觉看图识字", desc: "视觉 AI 识字、复核可疑行使用" },
+    { key: "audio_asr",   title: "③ 🎧 听音频转字幕", desc: "无字幕视频 / 英语切片听译使用" },
+    { key: "translate",   title: "④ ✍️ 字幕翻译润色", desc: "把提取出的外语翻成地道熟肉" },
+    { key: "long_audit",  title: "⑤ 🔍 全片自动查错 & 起标题", desc: "通读全片标出可疑错译 + 生成标题分段" },
+    { key: "custom_ai",   title: "⑥ ✨ 自定义 AI 工坊 & 关注话题", desc: "「🔥 自定义关注话题」及工坊快捷工具默认走此接口" },
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Utilities
+  // ---------------------------------------------------------------------------
+  function escapeHtml(s) {
+    return String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function escapeAttr(s) { return escapeHtml(s); }
+
+  function fmtSec(s) {
+    const n = Math.max(0, Number(s || 0));
+    return `${String(Math.floor(n / 60)).padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
+  }
+
+  function copyText(txt) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt || "").then(() => showLog("📋 已复制到剪贴板", String(txt || "").slice(0, 120))).catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function showToast(title, text, opts) {
+    const o = opts || {};
+    const stack = $("#toastStack");
+    if (!stack) return;
+    const duration = Number(o.duration || o.timeout || 3600);
+    const el = document.createElement("div");
+    el.className = "toast-item";
+    el.innerHTML = `<button class="toast-close" type="button" title="关闭">×</button><div class="toast-title"></div><div class="toast-text"></div>`;
+    el.querySelector(".toast-title").textContent = title || "";
+    const textEl = el.querySelector(".toast-text");
+    if (text !== undefined && text !== null && String(text).trim()) {
+      textEl.textContent = String(text);
+    } else {
+      textEl.remove();
+    }
+    let timer = null;
+    const dismiss = () => {
+      if (el.classList.contains("toast-out")) return;
+      if (timer) clearTimeout(timer);
+      el.classList.add("toast-out");
+      setTimeout(() => el.remove(), 300);
+    };
+    el.querySelector(".toast-close").onclick = (e) => { e.stopPropagation(); dismiss(); };
+    timer = setTimeout(dismiss, duration);
+    el.addEventListener("mouseenter", () => { if (timer) { clearTimeout(timer); timer = null; } });
+    el.addEventListener("mouseleave", () => { if (!el.classList.contains("toast-out")) timer = setTimeout(dismiss, 1200); });
+    stack.appendChild(el);
+    while (stack.children.length > 4) stack.firstElementChild.remove();
+  }
+
+  function showLog(title, text) {
+    // All lightweight notifications now fade out as toasts (non-blocking).
+    showToast(title, text);
+  }
+
+  function isLocalUrl(url) {
+    return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(String(url || "").trim());
+  }
+
+  function isSlotUsable(slot) {
+    if (!slot) return false;
+    const base = String(slot.base_url || "").trim();
+    const model = String(slot.model || "").trim();
+    const key = String(slot.api_key || "").trim();
+    if (!base || !model) return false;
+    return Boolean(key || isLocalUrl(base));
+  }
+
+  function isAiConfigured(cfg) {
+    const llm = (cfg && cfg.llm) || {};
+    const def = llm.default || {};
+    if (isSlotUsable(def)) return true;
+    for (const k of ["vision_ocr", "translate"]) {
+      if (isSlotUsable(llm[k])) return true;
+    }
+    return false;
+  }
+
+  function updateAiConfigLamp() {
+    const lamp = $("#aiConfigLamp");
+    if (!lamp) return;
+    const ok = isAiConfigured(state.config);
+    lamp.classList.toggle("blink-yellow", !ok);
+    lamp.classList.toggle("ready-green", ok);
+    lamp.title = ok ? "AI 接口已配置就绪" : "尚未配置 API Key，点击前往配置";
+  }
+
+  function isDurationAllowed(durationSec) {
+    const d = Number(durationSec);
+    return isFinite(d) && d > 0 && d <= MAX_DURATION_SEC;
+  }
+
+  function validateVideoDuration(durationSec) {
+    const d = Number(durationSec);
+    if (!isFinite(d) || d <= 0) return { ok: false, reason: "无法读取视频时长" };
+    if (d > MAX_DURATION_SEC) {
+      return {
+        ok: false,
+        reason: `视频时长 ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}（${d.toFixed(1)} 秒）超过 11:00（660 秒）上限，纯网页轻量版拒绝载入。`,
+      };
+    }
+    return { ok: true, reason: "" };
+  }
+
+  function normalizeCustomUrl(raw) {
+    return P.normalizeBaseUrl ? P.normalizeBaseUrl(raw) : String(raw || "").trim();
+  }
+
+  function alertModal(msg, title) {
+    // simple alert fallback for headless/non-blocking contexts
+    try { alert(title ? `${title}\n${msg}` : msg); } catch (_) {}
+  }
+
+  function switchPage(name) {
+    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+    $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
+    try { localStorage.setItem("vcs_last_page", name); } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Config persistence
+  // ---------------------------------------------------------------------------
+  let _cfgTimer = null;
+  function scheduleAutoSaveConfig(msg, delay) {
+    if (_cfgTimer) clearTimeout(_cfgTimer);
+    _cfgTimer = setTimeout(() => { persistConfig(msg || "💾 设置已自动保存").catch(() => {}); }, delay || 600);
+  }
+
+  async function persistConfig(toastTitle) {
+    state.config = S.saveConfig ? S.saveConfig(state.config) : state.config;
+    updateAiConfigLamp();
+    showLog(toastTitle || "💾 配置已保存", "配置已保存到当前浏览器 localStorage（不会上传到服务器）");
+    return state.config;
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 1: RADAR (11-minute hard lock + Bilibili cross-check)
+  // ---------------------------------------------------------------------------
+  function sanitizeRadarData(data) {
+    const out = Object.assign({ candidates: [], gta_hot_candidates: [], bilibili_recent_by_vtuber: {} }, data || {});
+    const keep = (c) => {
+      if (!c || typeof c !== "object") return false;
+      const d = Number(c.duration_sec);
+      if (isFinite(d) && d > MAX_DURATION_SEC) return false;
+      return true;
+    };
+    out.candidates = (out.candidates || []).filter(keep);
+    out.gta_hot_candidates = (out.gta_hot_candidates || []).filter(keep);
+    // Also prune pool titles that encode durations > 11min? pool has no duration_sec; leave.
+    return out;
+  }
+
+  function loadRadarFromStorage() {
+    try {
+      const raw = localStorage.getItem("vcs_radar_latest");
+      if (!raw) return { candidates: [], gta_hot_candidates: [], generated_at: "" };
+      return sanitizeRadarData(JSON.parse(raw));
+    } catch (_) {
+      return { candidates: [], gta_hot_candidates: [], generated_at: "" };
+    }
+  }
+
+  function saveRadarToStorage(data) {
+    try { localStorage.setItem("vcs_radar_latest", JSON.stringify(data)); } catch (_) {}
+  }
+
+  async function loadRadar() {
+    state.radar = sanitizeRadarData(loadRadarFromStorage());
+    const gen = state.radar.generated_at || "尚未刷新";
+    const c1 = (state.radar.candidates || []).length;
+    const c2 = (state.radar.gta_hot_candidates || []).length;
+    const meta = $("#radarMeta");
+    if (meta) meta.textContent = `更新时间：${gen} · 今日候选 ${c1} 条 · 热门活动专区 ${c2} 条 · 已强制过滤 > 11 分钟视频`;
+    renderRadar();
+  }
+
+  function getVerifiedBiliHits(c) {
+    const vid = (c.id || "").toLowerCase();
+    const origTitle = (c.title || "").trim().toLowerCase();
+    const ownAuthor = ((state.config && state.config.radar && state.config.radar.own_bili_author) || "").trim().toLowerCase();
+    const realIdHits = (c.bilibili_id_hits || []).filter((h) => {
+      if (!h || !h.bvid) return false;
+      if (h.match_type === "pool_yt_id" || h.match_type === "pool_orig_title" || h.match_type === "bili_search_yt_id") return true;
+      const hay = `${h.title || ""} ${h.description || ""} ${(h.youtube_ids || []).join(" ")}`.toLowerCase();
+      return Boolean((vid && hay.includes(vid)) || (origTitle.length >= 6 && hay.includes(origTitle)));
+    });
+    const srcHits = (c.bilibili_source_hits || []).filter((h) => h && h.bvid && (h.match_type === "recent_pool_desc" || h.match_type === "bili_search_source_id"));
+    const aiBvMatch = (c.ai_reason || "").match(/BV[0-9A-Za-z]{10}/);
+    const aiHit = aiBvMatch ? [{ bvid: aiBvMatch[0], url: `https://www.bilibili.com/video/${aiBvMatch[0]}/`, title: c.ai_reason }] : [];
+    const allVerified = [...realIdHits, ...srcHits, ...aiHit];
+    const ownHit = c.own_hit || (ownAuthor ? allVerified.find((h) => (h.author || "").trim().toLowerCase() === ownAuthor) : null);
+    return { realIdHits, srcHits, aiHit, ownHit };
+  }
+
+  function renderClipCardHtml(c) {
+    const frames = (c.frame_urls || []).slice(0, 3).map((u) => `<img src="${escapeAttr(u)}" loading="lazy" onerror="this.style.visibility='hidden'" />`).join("");
+    const { realIdHits, srcHits, aiHit, ownHit } = getVerifiedBiliHits(c);
+    const firstHit = ownHit || realIdHits[0] || srcHits[0] || aiHit[0] || null;
+    const hitUrl = firstHit ? (firstHit.url || `https://www.bilibili.com/video/${firstHit.bvid}/`) : "";
+    const dur = Number(c.duration_sec || 0);
+    const durLabel = c.duration_str || (dur ? `${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, "0")}` : "?");
+    let biliBadge = ownHit
+      ? `<span class="tag pw-pill-purple">🟣 我自己发过</span>`
+      : realIdHits.length ? `<span class="tag red">🔴 B站已有熟肉</span>`
+      : srcHits.length ? `<span class="tag yellow">🟡 B站有同场切片</span>`
+      : `<span class="tag green">🟢 B站还没人做</span>`;
+    if (c.ai_status === "own") biliBadge = `<span class="tag pw-pill-purple">🟣 我自己发过</span>`;
+    else if (c.ai_status === "red" && !ownHit) biliBadge = `<span class="tag red">🔴 B站已有熟肉</span>`;
+    else if (c.ai_status === "yellow" && !ownHit && !realIdHits.length) biliBadge = `<span class="tag yellow">🟡 B站有相似内容</span>`;
+    else if (c.ai_status === "green" && !ownHit && !realIdHits.length && !srcHits.length) biliBadge = `<span class="tag green">🟢 B站还没人做</span>`;
+    return `
+      <div class="clip-card" data-id="${escapeAttr(c.id || "")}">
+        <div class="clip-frames">${frames}</div>
+        <div class="clip-body">
+          ${c.ai_zh_title ? `<div class="clip-title" style="color:var(--gold)">${escapeHtml(c.ai_zh_title)}</div><div class="muted small">${escapeHtml(c.title)}</div>` : `<div class="clip-title">${escapeHtml(c.title || c.id)}</div>`}
+          <div class="clip-meta">
+            <span class="tag lock-ok">⏱ ${escapeHtml(durLabel)} · ≤11分</span>
+            <span class="tag">👁 ${Number(c.views || 0).toLocaleString()}</span>
+            ${c.is_short ? `<span class="tag">Shorts</span>` : ""}
+            ${biliBadge}
+          </div>
+          ${c.ai_reason ? `<div class="small" style="color:#cfd6e6">${escapeHtml(c.ai_reason)}</div>` : (firstHit && firstHit.title ? `<div class="muted small">疑似撞车：${escapeHtml(String(firstHit.title).slice(0, 42))}</div>` : "")}
+          <div class="muted small">${escapeHtml(c.channel || "")}</div>
+          <div class="clip-actions">
+            <button class="btn primary btn-pick" data-id="${escapeAttr(c.id || "")}" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" data-ch="${escapeAttr(c.channel || "")}">✂️ 一键开烤</button>
+            <button class="btn btn-check-hit" data-id="${escapeAttr(c.id || "")}">🛡️ 一键防撞车</button>
+            <a class="btn" href="${escapeAttr(c.url || "#")}" target="_blank" rel="noopener" style="text-decoration:none">↗ 油管</a>
+            ${hitUrl ? `<a class="btn" href="${escapeAttr(hitUrl)}" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(240,180,41,0.45);color:var(--yellow)" title="${escapeAttr(firstHit.bvid || "")}">🔗 看撞车稿件</a>` : ""}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderRadar() {
+    const hideHit = $("#fltNoHit") && $("#fltNoHit").checked;
+    const filterFn = (c) => {
+      const d = Number(c.duration_sec);
+      if (isFinite(d) && d > MAX_DURATION_SEC) return false;
+      if (!hideHit) return true;
+      const { realIdHits, ownHit } = getVerifiedBiliHits(c);
+      return !realIdHits.length && !ownHit && c.ai_status !== "red" && c.ai_status !== "own";
+    };
+    const regulars = (state.radar.candidates || []).filter(filterFn);
+    const gtas = (state.radar.gta_hot_candidates || []).filter(filterFn);
+    const groups = new Map();
+    for (const c of regulars) {
+      const names = (c.vtubers && c.vtubers.length) ? c.vtubers : ["其他候选"];
+      const key = names[0];
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    }
+    let html = "";
+    for (const [charName, items] of groups.entries()) {
+      const ava = lookupAvatarForName(charName);
+      html += `
+        <div class="radar-group">
+          <div class="radar-group-head">
+            ${ava ? `<img class="rg-ava" src="${escapeAttr(ava)}" onerror="this.style.display='none'" />` : `<div class="rg-ava">${escapeHtml(charName.slice(0, 2))}</div>`}
+            <div class="rg-title">${escapeHtml(charName)}</div>
+            <span class="rg-count">今日 ${items.length} 条候选</span>
+          </div>
+          <div class="card-grid">${items.map(renderClipCardHtml).join("")}</div>
+        </div>`;
+    }
+    const enabledTopics = ((state.config && state.config.radar && state.config.radar.special_rules) || []).filter((x) => x.enabled !== false);
+    if (gtas.length || enabledTopics.length) {
+      html += `
+        <div class="radar-group" style="border-color:var(--border-gold)">
+          <div class="radar-group-head">
+            <div class="rg-ava">🔥</div>
+            <div class="rg-title">自定义关注话题目标（${enabledTopics.map((x) => escapeHtml(x.name)).join(" / ") || "热点专区"}）</div>
+            <span class="rg-count">${gtas.length} 条高热</span>
+            <button class="btn-mini" style="margin-left:auto" onclick="switchPage('rules')">⚙️ 管理话题</button>
+          </div>
+          ${gtas.length ? `<div class="card-grid">${gtas.map(renderClipCardHtml).join("")}</div>` : `<div class="muted small">暂未抓取到该话题候选（点右上角「🔄 刷新今日推荐」即可更新）</div>`}
+        </div>`;
+    }
+    const sec = $("#radarSections");
+    if (sec) sec.innerHTML = html || `<div class="empty-state">暂无匹配的今日候选，点右上角「🔄 刷新今日推荐」拉取最新切片！</div>`;
+
+    $$(".btn-pick").forEach((btn) => {
+      btn.onclick = () => openCandidateInWorkbench(btn.dataset);
+    });
+    $$(".btn-check-hit").forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const old = btn.textContent;
+        btn.textContent = "🛡️ 查重中...";
+        try {
+          await crossCheckCandidateById(btn.dataset.id);
+          renderRadar();
+          showLog("🛡️ 防撞车查重完成", `候选 ${btn.dataset.id} 已完成 B 站检索`);
+        } catch (e) {
+          showLog("❌ 查重失败", e.message || String(e));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = old;
+        }
+      };
+    });
+  }
+
+  function lookupAvatarForName(name) {
+    const low = (name || "").toLowerCase();
+    const hit = state.catalog.find((c) => low.includes((c.cn || "").toLowerCase()) || (c.aliases || []).some((a) => low.includes(String(a).toLowerCase())));
+    if (hit && hit.avatar) return hit.avatar;
+    return "";
+  }
+
+  function allRadarCandidates() {
+    return { regulars: (state.radar.candidates || []), gtas: (state.radar.gta_hot_candidates || []) };
+  }
+
+  function findRadarCandidate(id) {
+    const all = allRadarCandidates();
+    return all.regulars.find((c) => c.id === id) || all.gtas.find((c) => c.id === id) || null;
+  }
+
+  async function crossCheckCandidateById(id) {
+    const c = findRadarCandidate(id);
+    if (!c) throw new Error("未找到候选");
+    const cookie = S.getBiliCookie ? S.getBiliCookie() : "";
+    // 1) Search Bilibili with the YouTube ID (matches radar.py)
+    try {
+      const res = await P.biliSearch(c.id, { pageSize: 5, cookie });
+      const hits = [];
+      for (const it of (res.results || [])) {
+        hits.push({
+          bvid: it.bvid,
+          url: it.url,
+          title: it.title,
+          author: it.author,
+          duration: it.duration,
+          pubdate: it.pubdate,
+          match_type: "bili_search_yt_id",
+        });
+      }
+      const seen = new Set(hits.map((h) => h.bvid));
+      // 2) Search by original title too
+      if (c.title && c.title.trim().length >= 6) {
+        try {
+          const res2 = await P.biliSearch(c.title.trim().slice(0, 60), { pageSize: 5, cookie });
+          for (const it of (res2.results || [])) {
+            if (!it.bvid || seen.has(it.bvid)) continue;
+            seen.add(it.bvid);
+            hits.push({
+              bvid: it.bvid, url: it.url, title: it.title, author: it.author,
+              duration: it.duration, pubdate: it.pubdate, match_type: "bili_search_title",
+            });
+          }
+        } catch (_) {}
+      }
+      // 3) For top hits, fetch view desc to enrich youtube_ids / own_author
+      const enriched = [];
+      for (const h of hits.slice(0, 6)) {
+        let desc = "", yids = [];
+        try {
+          const v = await P.biliView(h.bvid, { cookie });
+          if (v && v.ok) {
+            desc = v.desc || "";
+            yids = v.youtube_ids || [];
+            if (v.author) h.author = v.author;
+          }
+        } catch (_) {}
+        h.description = desc.slice(0, 400);
+        h.youtube_ids = yids.length ? yids : (typeof Scanner !== "undefined" ? [] : []);
+        if (!h.youtube_ids.length) {
+          const m = `${h.title || ""} ${desc}`.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|live\/))([A-Za-z0-9_-]{11})/g);
+          if (m) h.youtube_ids = m.map((x) => x.slice(-11));
+        }
+        enriched.push(h);
+      }
+      c.bilibili_id_hits = enriched;
+      const ownAuthor = ((state.config && state.config.radar && state.config.radar.own_bili_author) || "").trim().toLowerCase();
+      c.own_hit = ownAuthor ? (enriched.find((h) => (h.author || "").trim().toLowerCase() === ownAuthor) || null) : null;
+    } catch (e) {
+      throw e;
+    }
+  }
+
+  function openCandidateInWorkbench(ds) {
+    switchPage("workbench");
+    const url = ds.url || "";
+    createProject({
+      title: ds.title || "未命名切片",
+      source_url: url,
+      channel: ds.ch || "",
+    }).then((meta) => {
+      showLog("✂️ 已创建纯网页项目", `已预填标题：${meta.title}\n纯网页轻量版不支持服务端下载，请把 ≤11 分钟的切片拖入工作台开始烤字幕。`);
+      const banner = $("#wbDurationLockBanner");
+      if (banner) banner.style.borderColor = "var(--border-gold)";
+    }).catch((e) => showLog("❌ 创建项目失败", e.message || String(e)));
+  }
+
+  async function runRadarScan() {
+    const cfg = state.config || {};
+    const radarCfg = cfg.radar || {};
+    const targets = (radarCfg.targets || []).slice();
+    if (!targets.length) {
+      alertModal("请先在「🎭 管人图鉴 & 追踪」里选择至少一个追踪目标");
+      return;
+    }
+    const maxTargets = Math.min(targets.length, 8);
+    const maxDur = Math.min(MAX_DURATION_SEC, Number(radarCfg.max_duration_sec || MAX_DURATION_SEC));
+    const seen = new Map();
+    const gtaList = [];
+    const cookie = S.getBiliCookie ? S.getBiliCookie() : "";
+    showLog("📡 正在刷新今日推荐", `正在通过纯 fetch 代理检索 ${maxTargets} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
+    for (let i = 0; i < maxTargets; i++) {
+      const t = targets[i];
+      try {
+        const data = await P.ytRadar({ query: t.query || t.cn, max_duration_sec: maxDur, include_shorts: radarCfg.include_shorts !== false, limit: 12 });
+        for (const c of (data.candidates || [])) {
+          const d = Number(c.duration_sec);
+          if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+          if (t.require_jp_kana !== false && c.title && !/[\u3040-\u309F\u30A0-\u30FF]/.test(c.title)) continue;
+          const vid = c.id;
+          if (!vid) continue;
+          if (!seen.has(vid)) {
+            seen.set(vid, Object.assign({}, c, {
+              vtubers: [t.cn || t.id || "候选"],
+              agency: t.agency || "",
+              bilibili_id_hits: c.bilibili_id_hits || [],
+              bilibili_source_hits: [],
+            }));
+          }
+        }
+      } catch (e) {
+        showLog("⚠️ 雷达检索部分失败", `${t.cn || t.id}: ${e.message || e}`);
+      }
+    }
+    // Special rules (topics)
+    for (const sr of (radarCfg.special_rules || [])) {
+      if (sr.enabled === false) continue;
+      for (const q of (sr.queries || []).slice(0, 2)) {
+        try {
+          const data = await P.ytRadar({ query: q, max_duration_sec: maxDur, include_shorts: radarCfg.include_shorts !== false, limit: 6 });
+          for (const c of (data.candidates || [])) {
+            if (!c.id || seen.has(c.id)) continue;
+            if (Number(c.views || 0) < Number(sr.min_views || 20000)) continue;
+            const d = Number(c.duration_sec);
+            if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+            const row = Object.assign({}, c, {
+              agency: sr.name || "热门话题",
+              vtubers: [sr.name || "热门话题"],
+              bilibili_id_hits: [],
+              bilibili_source_hits: [],
+            });
+            seen.set(c.id, row);
+            gtaList.push(row);
+            if (gtaList.length >= (Number(sr.max_picks || 3) * 2)) break;
+          }
+        } catch (_) {}
+      }
+    }
+    // Bilibili recent pool cross-check (by target keyword)
+    const biliRecent = {};
+    for (const t of targets.slice(0, 6)) {
+      const kw = (t.bili_kw || t.cn || "").trim();
+      if (!kw) continue;
+      try {
+        const res = await P.biliSearch(kw, { pageSize: 10, order: "pubdate", cookie });
+        biliRecent[t.cn || kw] = (res.results || []).slice(0, 10).map((r) => ({
+          bvid: r.bvid, url: r.url, title: r.title, author: r.author, duration: r.duration, pubdate: r.pubdate, play: r.play, youtube_ids: [],
+        }));
+      } catch (_) {}
+    }
+    // Cross-check top candidates by ID
+    const candidates = Array.from(seen.values()).slice(0, 35);
+    for (const c of candidates.slice(0, 8)) {
+      try { await crossCheckCandidateByIdWithCookie(c, cookie); } catch (_) {}
+    }
+    // Cross-check pool text hits
+    const ownAuthor = (radarCfg.own_bili_author || "").trim().toLowerCase();
+    const allPool = [];
+    for (const arr of Object.values(biliRecent)) for (const e of arr) allPool.push(e);
+    for (const c of candidates) {
+      for (const e of allPool) {
+        const orig = (c.title || "").trim().toLowerCase();
+        if (orig.length >= 6 && `${e.title || ""}`.toLowerCase().includes(orig)) {
+          c.bilibili_id_hits = c.bilibili_id_hits || [];
+          if (!c.bilibili_id_hits.some((h) => h.bvid === e.bvid)) {
+            c.bilibili_id_hits.push(Object.assign({}, e, { match_type: "pool_orig_title" }));
+          }
+        }
+      }
+      if (ownAuthor) {
+        const hit = (c.bilibili_id_hits || []).find((h) => (h.author || "").trim().toLowerCase() === ownAuthor);
+        if (hit) c.own_hit = hit;
+      }
+    }
+    const payload = sanitizeRadarData({
+      generated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+      candidates,
+      gta_hot_candidates: gtaList,
+      bilibili_recent_by_vtuber: biliRecent,
+    });
+    state.radar = payload;
+    saveRadarToStorage(payload);
+    renderRadar();
+    // Optional AI semantic dedup if radar_dedup configured
+    const slot = S.resolveSlot ? S.resolveSlot(cfg, "radar_dedup") : null;
+    if (slot && S.isLLMReady && S.isLLMReady(slot) && candidates.length) {
+      try {
+        showLog("🤖 正在幕后进行 B 站语义查重...", `模型：${slot.model}`);
+        const dedup = await AI.radarSemanticDedup(payload, cfg, { slot });
+        state.radar = sanitizeRadarData(dedup);
+        saveRadarToStorage(state.radar);
+        renderRadar();
+      } catch (e) {
+        showLog("⚠️ 语义查重跳过（已保留基础查重结果）", e.message || String(e));
+      }
+    }
+    showLog("✅ 今日推荐已刷新", `共保留 ${candidates.length} 条候选（全部 ≤ 11 分钟） · B 站熟肉池 ${allPool.length} 条`);
+  }
+
+  async function crossCheckCandidateByIdWithCookie(c, cookie) {
+    try {
+      const res = await P.biliSearch(c.id, { pageSize: 5, cookie });
+      const hits = [];
+      for (const it of (res.results || [])) {
+        hits.push({
+          bvid: it.bvid, url: it.url, title: it.title, author: it.author,
+          duration: it.duration, pubdate: it.pubdate, match_type: "bili_search_yt_id",
+        });
+      }
+      c.bilibili_id_hits = hits;
+    } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 2: WORKBENCH
+  // ---------------------------------------------------------------------------
+  function makeProjectId() {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return `${ymd}_web_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  async function createProject(meta) {
+    const pid = meta.project_id || makeProjectId();
+    const row = await S.saveProjectMeta({
+      project_id: pid,
+      title: meta.title || "未命名切片",
+      source_url: meta.source_url || "",
+      channel: meta.channel || "",
+      duration_sec: meta.duration_sec || 0,
+      delivery: meta.delivery || {},
+      created_at: new Date().toISOString(),
+    });
+    await loadProjects(pid);
+    return row;
+  }
+
+  async function loadProjects(selectPid) {
+    state.projects = (await S.listProjects()) || [];
+    const sel = $("#projectSelect");
+    if (sel) {
+      sel.innerHTML = state.projects.length
+        ? state.projects.map((p) => `<option value="${escapeAttr(p.project_id)}">${escapeHtml(p.project_id)} · ${escapeHtml(String(p.title || "").slice(0, 26))}</option>`).join("")
+        : `<option value="">（暂无本地项目）</option>`;
+    }
+    let savedPid = null;
+    try { savedPid = localStorage.getItem("vcs_last_project"); } catch (_) {}
+    const hasSaved = savedPid && state.projects.some((p) => p.project_id === savedPid);
+    const target = selectPid || state.currentPid || (hasSaved ? savedPid : (state.projects[0] && state.projects[0].project_id));
+    if (target) await openProject(target);
+    else {
+      state.currentPid = null;
+      state.currentSubs = [];
+      state.currentMeta = null;
+      renderSubsTable();
+      renderDelivery({});
+      updateUndoClearBtn();
+    }
+  }
+
+  async function openProject(pid) {
+    if (!pid) return;
+    state.currentPid = pid;
+    try { localStorage.setItem("vcs_last_project", pid); } catch (_) {}
+    state.selectedSubIds.clear();
+    const meta = await S.getProjectMeta(pid);
+    state.currentMeta = meta || { project_id: pid, title: "", delivery: {} };
+    const projMode = String((state.currentMeta && state.currentMeta.ocr_mode) || "").trim();
+    if (projMode && $("#ocrModeSelect") && ["vision_api", "audio_asr", "scan_only"].includes(projMode)) {
+      $("#ocrModeSelect").value = projMode;
+      if (state.syncModeUi) state.syncModeUi();
+    }
+    state.currentSubs = (await S.loadSubs(pid)) || [];
+    state.pendingRecheck = await S.loadRecheckPending(pid);
+    if (state.pendingRecheck && !state.pendingRecheck.reviewed_ids) {
+      state.pendingRecheck = null;
+    }
+    const dirTxt = $("#projectDirText");
+    if (dirTxt) dirTxt.textContent = `${pid} · IndexedDB 本地项目`;
+    renderDelivery((state.currentMeta && state.currentMeta.delivery) || {});
+    // Restore video blob from IndexedDB if present
+    const vid = $("#videoPlayer");
+    if (vid) {
+      const blob = await S.loadVideoBlob(pid);
+      if (blob) {
+        setVideoSource(blob, state.currentMeta.filename || "video");
+      } else if (!state.currentVideoBlob) {
+        vid.style.display = "none";
+        const emp = $("#videoEmpty");
+        if (emp) emp.style.display = "block";
+      }
+    }
+    renderSheetsPreview(pid);
+    renderSubsTable();
+    updateUndoClearBtn();
+    syncSavedJobCardFromSubs();
+  }
+
+  function setVideoSource(blob, filename) {
+    const vid = $("#videoPlayer");
+    if (!vid) return;
+    if (state.currentVideoUrl) {
+      try { URL.revokeObjectURL(state.currentVideoUrl); } catch (_) {}
+    }
+    state.currentVideoBlob = blob;
+    state.currentVideoUrl = URL.createObjectURL(blob);
+    vid.src = state.currentVideoUrl;
+    vid.style.display = "block";
+    const emp = $("#videoEmpty");
+    if (emp) emp.style.display = "none";
+    vid.load();
+  }
+
+  async function renderSheetsPreview(pid) {
+    const box = $("#sheetDetails");
+    const strip = $("#sheetStrip");
+    if (!box || !strip) return;
+    let sheets = [];
+    try { sheets = await S.listSheets(pid); } catch (_) {}
+    if (!sheets.length) {
+      box.classList.add("pw-hidden");
+      strip.innerHTML = "";
+      return;
+    }
+    box.classList.remove("pw-hidden");
+    strip.innerHTML = sheets.map((sh, i) => `<img class="pw-sheet-thumb" data-sheet-idx="${i}" src="${sh.dataUrl}" title="${escapeAttr(sh.name)}" />`).join("");
+    strip.querySelectorAll(".pw-sheet-thumb").forEach((img) => {
+      img.onclick = () => {
+        const sh = sheets[Number(img.dataset.sheetIdx)];
+        if (!sh || !sh.dataUrl) return;
+        try {
+          const parts = sh.dataUrl.split(",");
+          const mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/jpeg";
+          const bin = atob(parts[1] || "");
+          const arr = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+          const url = URL.createObjectURL(new Blob([arr], { type: mime }));
+          window.open(url, "_blank");
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } catch (_) {}
+      };
+    });
+  }
+
+  async function importLocalVideoFile(file) {
+    if (!file) return;
+    showLog("📂 正在校验本地视频时长", `文件：${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
+    // Validate metadata on a hidden video element before creating project
+    const check = await new Promise((resolve) => {
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.muted = true;
+      const objUrl = URL.createObjectURL(file);
+      let settled = false;
+      const done = (res) => {
+        if (settled) return;
+        settled = true;
+        try { URL.revokeObjectURL(objUrl); probe.removeAttribute("src"); probe.load(); } catch (_) {}
+        resolve(res);
+      };
+      probe.onloadedmetadata = () => {
+        const dur = Number(probe.duration || 0);
+        done({ ok: true, duration: dur, width: probe.videoWidth, height: probe.videoHeight });
+      };
+      probe.onerror = () => done({ ok: false, duration: 0, reason: "浏览器无法解码该视频格式" });
+      probe.src = objUrl;
+      setTimeout(() => done({ ok: false, duration: 0, reason: "读取视频元数据超时" }), 12000);
+    });
+    if (!check.ok) {
+      alertModal(`❌ 无法载入视频：${check.reason}`);
+      showLog("❌ 视频载入失败", check.reason);
+      return;
+    }
+    const verdict = validateVideoDuration(check.duration);
+    if (!verdict.ok) {
+      alertModal(`⛔ ${verdict.reason}`, "纯网页轻量版锁定 ≤ 11 分钟切片");
+      showLog("⛔ 视频被 11 分钟硬锁拦截", verdict.reason);
+      return;
+    }
+    // Create / reuse project for this file
+    const pid = state.currentPid || makeProjectId();
+    const title = file.name.replace(/\.[^.]+$/, "");
+    await S.saveProjectMeta({
+      project_id: pid,
+      title,
+      filename: file.name,
+      duration_sec: Math.round(check.duration * 100) / 100,
+      delivery: (state.currentMeta && state.currentMeta.delivery) || {},
+      created_at: new Date().toISOString(),
+    });
+    try { await S.saveVideoRef(pid, file, file.name); } catch (_) {}
+    setVideoSource(file, file.name);
+    await loadProjects(pid);
+    showLog("✅ 本地视频已载入（≤ 11 分钟校验通过）", `${file.name} · 时长 ${check.duration.toFixed(1)}s · ${check.width}x${check.height}`);
+  }
+
+  function updateUndoClearBtn() {
+    const btn = $("#btnUndoClearSubs");
+    if (!btn) return;
+    const pid = state.currentPid;
+    const hasUndo = Boolean(pid && state.lastClearedSubs && state.lastClearedSubs.pid === pid && Array.isArray(state.lastClearedSubs.subs) && state.lastClearedSubs.subs.length);
+    if (hasUndo) {
+      btn.style.display = "";
+      btn.textContent = `↩️ 撤回清空 (${state.lastClearedSubs.subs.length}条)`;
+    } else {
+      btn.style.display = "none";
+    }
+  }
+
+  function updateVisionRecheckBtns() {
+    const sel = state.selectedSubIds.size;
+    const warns = (state.currentSubs || []).filter((s) => s.warning).length;
+    const label = sel > 0 ? `👁️ 视觉复核勾选 (${sel}行)` : (warns > 0 ? `👁️ 视觉复核标黄 (${warns}行)` : "👁️ 视觉复核标黄/勾选行");
+    if ($("#btnVisionRecheck")) $("#btnVisionRecheck").textContent = label;
+    if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").textContent = label;
+  }
+
+  function updateSelBadge() {
+    const n = state.selectedSubIds.size;
+    if ($("#selCountBadge")) $("#selCountBadge").textContent = n ? `已选 ${n} 行` : "勾选行改样式";
+    updateVisionRecheckBtns();
+  }
+
+  function syncSavedJobCardFromSubs() {
+    if (state.activeJob) return;
+    const total = (state.currentSubs || []).length;
+    const warns = (state.currentSubs || []).filter((s) => s.warning).length;
+    const pending = state.pendingRecheck;
+    const pendingN = pending && Array.isArray(pending.changes) ? pending.changes.length : (pending && pending.reviewed_ids ? pending.reviewed_ids.length : 0);
+    const card = $("#wbJobCard");
+    if (!card) return;
+    if (pendingN > 0) {
+      card.classList.remove("hidden");
+      $("#wbJobStatusPill").className = "tag green";
+      $("#wbJobStatusPill").textContent = "待应用";
+      $("#wbJobTitle").textContent = `✅ 视觉复核完成：已修正 ${pendingN} 条，等待你确认应用到下方字幕轴`;
+      $("#wbJobStage").textContent = warns > 0 ? `· 当前字幕轴仍有 ${warns} 条待替换` : "· 点击右侧绿色按钮正式写入";
+      $("#wbJobPct").textContent = "100%";
+      $("#wbJobFill").style.width = "100%";
+      $("#wbJobDetail").textContent = "视觉 AI 识别结果已暂存到 IndexedDB，点右侧「✅ 应用复核结果到字幕轴」即可正式写入并清除标黄；或点「丢弃复核」保留原字幕。";
+      $("#btnWbPause").style.display = "none";
+      $("#btnWbCancel").style.display = "none";
+      if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").style.display = "none";
+      if ($("#btnWbApplyRecheck")) {
+        $("#btnWbApplyRecheck").style.display = "inline-block";
+        $("#btnWbApplyRecheck").textContent = `✅ 应用复核结果到字幕轴 (${pendingN}条)`;
+      }
+      if ($("#btnWbDiscardRecheck")) $("#btnWbDiscardRecheck").style.display = "inline-block";
+    } else if (warns > 0) {
+      card.classList.remove("hidden");
+      $("#wbJobStatusPill").className = "tag yellow";
+      $("#wbJobStatusPill").textContent = "待复核";
+      $("#wbJobTitle").textContent = `⚠️ 字幕轴共 ${total} 条，标黄 ${warns} 条`;
+      $("#wbJobStage").textContent = "· 可点右侧金色按钮用视觉 AI 精准重认";
+      $("#wbJobPct").textContent = "100%";
+      $("#wbJobFill").style.width = "100%";
+      $("#wbJobDetail").textContent = "直接点右侧金色「👁️ 视觉复核标黄/勾选行」用视觉 AI 精准重认，或先勾选指定行再复核。";
+      $("#btnWbPause").style.display = "none";
+      $("#btnWbCancel").style.display = "none";
+      if ($("#btnWbApplyRecheck")) $("#btnWbApplyRecheck").style.display = "none";
+      if ($("#btnWbDiscardRecheck")) $("#btnWbDiscardRecheck").style.display = "none";
+      if ($("#btnWbVisionRecheck")) {
+        $("#btnWbVisionRecheck").style.display = "inline-block";
+        updateVisionRecheckBtns();
+      }
+    } else {
+      card.classList.add("hidden");
+    }
+  }
+
+  function renderDelivery(d) {
+    const list = [];
+    if (d && d.literal_title) list.push({ lbl: "直译标题", text: d.literal_title });
+    ((d && d.anti_clickbait_titles) || []).forEach((t, i) => list.push({ lbl: `防标题党 ${i + 1}`, text: t }));
+    const titles = $("#titlesList");
+    if (titles) {
+      titles.innerHTML = list.length
+        ? list.map((it) => `<div class="copy-item"><span><strong style="color:var(--gold)">[${it.lbl}]</strong> ${escapeHtml(it.text)}</span><button class="btn-mini copy-title-btn" data-text="${escapeAttr(it.text)}">复制</button></div>`).join("")
+        : `<span class="muted small">点「② AI 翻译 & 自动查错」后自动生成</span>`;
+      $$(".copy-title-btn").forEach((b) => { b.onclick = () => copyText(b.dataset.text || ""); });
+    }
+    const tl = ((d && d.timeline) || []).join("\n");
+    const tags = ((d && d.cast_and_tags) || []).join(" ");
+    const tpl = (state.config && state.config.delivery && state.config.delivery.bio_template) || "{url}\n{orig_title}";
+    const bio = tpl.replace("{url}", (state.currentMeta && state.currentMeta.source_url) || "").replace("{orig_title}", (state.currentMeta && state.currentMeta.title) || "");
+    const bioEl = $("#bioOutput");
+    if (bioEl) bioEl.value = bio;
+    const tlEl = $("#timelineOutput");
+    if (tlEl) tlEl.value = [tl, tags ? `\n推荐标签：${tags}` : ""].filter(Boolean).join("\n");
+  }
+
+  function styleOptionsHtml(current) {
+    const opts = [];
+    for (const k of Object.keys(state.palette)) opts.push(`${k}_1L`, `${k}_2L`, `${k}_BIG`);
+    if (current && !opts.includes(current)) opts.unshift(current);
+    return opts.map((s) => `<option value="${escapeAttr(s)}" ${s === current ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
+  }
+
+  function renderSubsTable() {
+    const warnOnly = $("#fltWarnOnly") && $("#fltWarnOnly").checked;
+    const total = state.currentSubs.length;
+    const warns = state.currentSubs.filter((s) => s.warning).length;
+    if ($("#subStats")) $("#subStats").textContent = `共 ${total} 条 · ⚠️ 疑似异常 ${warns} 条`;
+    updateVisionRecheckBtns();
+    const rows = warnOnly ? state.currentSubs.filter((s) => s.warning) : state.currentSubs;
+    const tbody = $("#subTbody");
+    if (!tbody) return;
+    tbody.innerHTML = rows.map((s) => {
+      const checked = state.selectedSubIds.has(s.id) ? "checked" : "";
+      const customTag = (s.custom_pri || s.custom_font || s.custom_size)
+        ? `<span class="tag" style="margin-top:3px;display:inline-block;border-color:${s.custom_pri || "var(--border-gold)"};color:${s.custom_pri || "var(--gold)"}">🎨 ${escapeHtml(s.custom_font || "自定义")}${s.custom_size ? " " + s.custom_size + "px" : ""}</span>`
+        : "";
+      return `
+        <tr class="sub-row ${s.warning ? "warn-row" : ""}" data-id="${s.id}">
+          <td><input type="checkbox" class="sub-chk" data-id="${s.id}" ${checked} /></td>
+          <td>${s.id}</td>
+          <td>
+            <div class="time-link" data-t="${Number(s.start || 0)}" title="点击跳转预览">▶ ${fmtSec(s.start)}</div>
+            <div style="display:flex;gap:3px;margin-top:3px">
+              <input type="number" step="0.1" class="input sub-t-start" data-id="${s.id}" value="${Number(s.start || 0).toFixed(1)}" style="width:52px;padding:2px 4px;font-size:11px" title="开始秒数" />
+              <input type="number" step="0.1" class="input sub-t-end" data-id="${s.id}" value="${Number(s.end || 0).toFixed(1)}" style="width:52px;padding:2px 4px;font-size:11px" title="结束秒数" />
+            </div>
+          </td>
+          <td>
+            <select class="select sub-style" data-id="${s.id}" style="padding:3px;font-size:11px;width:100%">${styleOptionsHtml(s.style || "WHITE_1L")}</select>
+            ${customTag}
+          </td>
+          <td>
+            <div class="ja-line">${escapeHtml(s.ja || "（无原文）")}</div>
+            <input class="zh-input" data-id="${s.id}" value="${escapeAttr(s.zh || "")}" placeholder="输入中文字幕..." />
+            ${s.warning ? `<div class="warn-badge">⚠️ ${escapeHtml(s.warning)}</div>` : ""}
+          </td>
+        </tr>`;
+    }).join("");
+
+    $$(".sub-chk").forEach((cb) => {
+      cb.onchange = () => {
+        const id = Number(cb.dataset.id);
+        if (cb.checked) state.selectedSubIds.add(id); else state.selectedSubIds.delete(id);
+        updateSelBadge();
+      };
+    });
+    $$(".time-link").forEach((el) => { el.onclick = () => { const v = $("#videoPlayer"); if (v) { v.currentTime = Number(el.dataset.t) + 0.05; updateLiveOverlay(); } }; });
+    $$(".sub-t-start").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.start = Math.max(0, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".sub-t-end").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.end = Math.max(it.start + 0.1, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".sub-style").forEach((sel) => { sel.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(sel.dataset.id)); if (it) { it.style = sel.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    updateSelBadge();
+  }
+
+  let _subsTimer = null;
+  function scheduleAutoSaveSubs(delay) {
+    if (!state.currentPid) return;
+    if (_subsTimer) clearTimeout(_subsTimer);
+    const pid = state.currentPid;
+    _subsTimer = setTimeout(() => {
+      S.saveSubs(pid, state.currentSubs).catch(() => {});
+    }, delay || 800);
+  }
+
+  // Live overlay preview mirrors ASS layout (92px stagger, auto pos, 3 font styles)
+  function updateLiveOverlay() {
+    const v = $("#videoPlayer");
+    const ov = $("#liveSubtitleOverlay");
+    if (!v || !ov) return;
+    const t = v.currentTime || 0;
+    const actives = state.currentSubs
+      .filter((s) => t >= Number(s.start) && t <= Number(s.end) && String(s.zh || "").trim())
+      .sort((a, b) => Number(a.start) - Number(b.start));
+    $$(".sub-row.active-row").forEach((r) => r.classList.remove("active-row"));
+    if (!actives.length) {
+      Array.from(ov.querySelectorAll(".sub-overlay-line")).forEach((el) => el.remove());
+      ov.textContent = "";
+      ov.dataset.posMode = "";
+      return;
+    }
+    for (const s of actives) {
+      const rowEl = document.querySelector(`.sub-row[data-id="${s.id}"]`);
+      if (rowEl) rowEl.classList.add("active-row");
+    }
+    const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+    subCfg.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || subCfg.mv1 || 165);
+    subCfg.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || subCfg.mv2 || 315);
+    subCfg.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || subCfg.font_scale || 1);
+    // Font switching only in pure vision AI mode; all other modes use the main font.
+    const ocrMode = ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
+    subCfg.ocr_mode = ocrMode;
+    subCfg.auto_follow_pos = false;
+    if ($("#wbAutoFont")) subCfg.auto_match_font = $("#wbAutoFont").checked;
+    if (ocrMode !== "vision_api") subCfg.auto_match_font = false;
+    const stageH = ($("#videoStage") && $("#videoStage").clientHeight) || 360;
+    const stageW = ($("#videoStage") && $("#videoStage").clientWidth) || 640;
+    const scale = stageH / 1080;
+    const scaleX = stageW / 1920;
+    const bgOn = $("#wbSubBg") && $("#wbSubBg").checked;
+    const laidOut = A.layoutActiveSubs ? A.layoutActiveSubs(actives, subCfg) : actives.map((s) => ({ sub: s, cx: 960, py: 800, an: 2, posMode: "", font: "" }));
+    const keepIds = new Set();
+    let firstPosMode = "";
+    for (const lo of laidOut) {
+      const active = lo.sub;
+      const st = String(active.style || "WHITE_1L").toUpperCase();
+      const baseKey = Object.keys(state.palette).find((k) => st.startsWith(k + "_")) || "WHITE";
+      const [basePri, baseOut, baseSz, baseOw] = state.palette[baseKey] || ["#FFFFFF", "#141414", 72, 7];
+      const pri = active.custom_pri || basePri;
+      const outC = active.custom_out || baseOut;
+      const sz = Number(active.custom_size) || baseSz;
+      let fontFam = lo.font || active.custom_font || "";
+      if (!fontFam) fontFam = subCfg.font_name || "Noto Sans SC Black";
+      if (!firstPosMode) firstPosMode = lo.posMode || "";
+      keepIds.add(String(active.id));
+      let lineEl = ov.querySelector(`.sub-overlay-line[data-id="${active.id}"]`);
+      if (!lineEl) {
+        lineEl = document.createElement("div");
+        lineEl.className = "sub-overlay-line";
+        lineEl.dataset.id = String(active.id);
+        ov.appendChild(lineEl);
+      }
+      lineEl.dataset.posMode = lo.posMode || "";
+      lineEl.dataset.cx = String(lo.cx);
+      lineEl.dataset.py = String(lo.py);
+      lineEl.dataset.posAn = String(lo.an);
+      lineEl.textContent = String(active.zh || "").replace(/\\N/g, "\n");
+      if (lo.posMode) {
+        lineEl.style.left = `${Math.round(lo.cx * scaleX)}px`;
+        lineEl.style.right = "auto";
+        lineEl.style.width = "auto";
+        lineEl.style.maxWidth = `${Math.round(stageW * 0.92)}px`;
+        lineEl.style.whiteSpace = "pre-wrap";
+        lineEl.style.transform = "translateX(-50%)";
+        if (lo.an === 8) {
+          lineEl.style.top = `${Math.round(lo.py * scale)}px`;
+          lineEl.style.bottom = "auto";
+        } else {
+          lineEl.style.bottom = `${Math.round((1080 - lo.py) * scale)}px`;
+          lineEl.style.top = "auto";
+        }
+      } else {
+        lineEl.style.left = "4%";
+        lineEl.style.right = "4%";
+        lineEl.style.width = "auto";
+        lineEl.style.maxWidth = "none";
+        lineEl.style.whiteSpace = "pre-wrap";
+        lineEl.style.transform = "none";
+        lineEl.style.top = "auto";
+        lineEl.style.bottom = `${Math.round((1080 - lo.py) * scale)}px`;
+      }
+      lineEl.style.fontFamily = `"${fontFam}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+      lineEl.style.fontSize = `${Math.max(16, Math.round(sz * subCfg.font_scale * scale))}px`;
+      lineEl.style.color = pri;
+      lineEl.style.background = bgOn ? "rgba(0,0,0,0.55)" : "transparent";
+      lineEl.style.padding = bgOn ? "2px 10px" : "0";
+      lineEl.style.borderRadius = "6px";
+      lineEl.style.webkitTextStroke = `${Math.max(2.5, Math.round((baseOw || 7) * scale * 2.2))}px ${outC}`;
+      lineEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
+    }
+    Array.from(ov.querySelectorAll(".sub-overlay-line")).forEach((el) => {
+      if (!keepIds.has(el.dataset.id)) el.remove();
+    });
+    ov.dataset.posMode = firstPosMode;
+  }
+
+  // Job UI helpers
+  function renderJobUi(job, title) {
+    const pct = Math.max(0, Math.min(100, Number(job.pct || job.progress || 0)));
+    const st = job.status || "running";
+    const map = {
+      running: { txt: "运行中", cls: "yellow", icon: "⏳" },
+      paused: { txt: "已暂停", cls: "", icon: "⏸" },
+      done: { txt: "已完成", cls: "green", icon: "✅" },
+      cancelled: { txt: "已取消", cls: "red", icon: "⏹" },
+      error: { txt: "出错", cls: "red", icon: "❌" },
+    };
+    const stMap = map[st] || map.running;
+    const logsTxt = (job.logs || []).join("\n");
+    const card = $("#wbJobCard");
+    if (card) card.classList.remove("hidden");
+    if ($("#wbJobStatusPill")) { $("#wbJobStatusPill").className = `tag ${stMap.cls}`; $("#wbJobStatusPill").textContent = stMap.txt; }
+    if ($("#wbJobTitle")) $("#wbJobTitle").textContent = `${stMap.icon} ${title}`;
+    if ($("#wbJobStage")) $("#wbJobStage").textContent = job.stage ? `· ${job.stage}` : "";
+    if ($("#wbJobPct")) $("#wbJobPct").textContent = `${pct.toFixed(0)}%`;
+    if ($("#wbJobFill")) $("#wbJobFill").style.width = `${pct}%`;
+    if ($("#wbJobDetail")) $("#wbJobDetail").textContent = job.error ? `❌ ${job.error}` : (job.detail || (st === "paused" ? "任务已暂停，点「▶ 继续」恢复" : ""));
+    if ($("#wbJobLogs")) {
+      $("#wbJobLogs").textContent = logsTxt;
+      if (st === "error") $("#wbJobLogs").classList.remove("hidden");
+      $("#wbJobLogs").scrollTop = $("#wbJobLogs").scrollHeight;
+    }
+    const active = st === "running" || st === "paused";
+    if ($("#btnWbPause")) { $("#btnWbPause").style.display = active ? "inline-block" : "none"; $("#btnWbPause").textContent = st === "paused" ? "▶ 继续" : "⏸ 暂停"; }
+    if ($("#btnWbCancel")) $("#btnWbCancel").style.display = active ? "inline-block" : "none";
+    if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").style.display = active ? "none" : "inline-block";
+    if ($("#btnWbApplyRecheck")) $("#btnWbApplyRecheck").style.display = "none";
+    if ($("#btnWbDiscardRecheck")) $("#btnWbDiscardRecheck").style.display = "none";
+    // log bar
+    if ($("#logProgTrack")) $("#logProgTrack").classList.toggle("hidden", !active);
+    if ($("#logProgFill")) $("#logProgFill").style.width = `${pct}%`;
+    if ($("#logProgPct")) $("#logProgPct").textContent = `${pct.toFixed(0)}% ${job.stage ? "· " + job.stage : ""}`;
+    if ($("#btnLogPause")) { $("#btnLogPause").classList.toggle("hidden", !active); $("#btnLogPause").textContent = st === "paused" ? "▶ 继续" : "⏸ 暂停"; }
+    if ($("#btnLogCancel")) $("#btnLogCancel").classList.toggle("hidden", !active);
+    const bar = $("#logBar");
+    if (bar) {
+      if (active) {
+        bar.classList.remove("hidden");
+        if ($("#logTitle")) $("#logTitle").textContent = `${stMap.icon} ${title}（${stMap.txt}）`;
+        if ($("#logOutput")) {
+          $("#logOutput").textContent = logsTxt;
+          $("#logOutput").scrollTop = $("#logOutput").scrollHeight;
+        }
+      } else {
+        bar.classList.add("hidden");
+      }
+    }
+  }
+
+  async function runAsyncJob(title, runner) {
+    const job = { status: "running", pct: 0, stage: "启动中...", detail: "", logs: [], title };
+    state.activeJob = job;
+    state.control = Scanner.createControl ? Scanner.createControl() : { isCancelled: () => false, isPaused: () => false, waitIfPaused: async () => {} };
+    const onLog = (msg) => {
+      job.logs.push(String(msg));
+      renderJobUi(job, title);
+    };
+    const setProgress = (p) => {
+      if (typeof p === "number") job.pct = p;
+      else if (p && typeof p === "object") {
+        if (p.pct !== undefined) job.pct = p.pct;
+        if (p.stage) job.stage = p.stage;
+        if (p.detail !== undefined) job.detail = p.detail;
+      }
+      renderJobUi(job, title);
+    };
+    renderJobUi(job, title);
+    try {
+      const result = await runner({ ctrl: state.control, log: onLog, progress: setProgress, job });
+      if (result && result.cancelled) {
+        job.status = "cancelled";
+        job.pct = 100;
+        renderJobUi(job, title);
+        showLog("⏹ 任务已取消", job.logs.join("\n"));
+        return null;
+      }
+      job.status = "done";
+      job.pct = 100;
+      job.stage = "完成";
+      renderJobUi(job, title);
+      return result;
+    } catch (e) {
+      job.status = "error";
+      job.error = e.message || String(e);
+      job.logs.push(`❌ ${job.error}`);
+      renderJobUi(job, title);
+      return null;
+    } finally {
+      state.activeJob = null;
+      state.control = null;
+    }
+  }
+
+  async function doScan() {
+    if (!state.currentPid) { alertModal("请先选择本地视频或从雷达点「一键开烤」创建项目"); return; }
+    if (!state.currentVideoBlob) { alertModal("请先导入 ≤ 11 分钟的本地视频文件"); return; }
+    const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
+    const pid = state.currentPid;
+    if (state.currentMeta) {
+      state.currentMeta.ocr_mode = mode;
+      try { await S.saveProjectMeta(state.currentMeta); } catch (_) {}
+    }
+    await runAsyncJob("① 提取字幕", async ({ ctrl, log, progress }) => {
+      const cfg = state.config || {};
+      const scanCfg = Object.assign({}, cfg.scan || {});
+      if ($("#wbScanFps")) scanCfg.scan_fps = Math.max(1, Math.min(10, Number($("#wbScanFps").value || 2)));
+      if ($("#hcDiffThreshold")) scanCfg.diff_threshold = Number($("#hcDiffThreshold").value || 0.035);
+      const scanMode = $("#scanModeSelect") ? $("#scanModeSelect").value : "auto";
+      if (scanMode === "white_outline") scanCfg.diff_threshold = (scanCfg.diff_threshold || 0.035) * 0.7;
+      if (scanMode === "dark_outline") scanCfg.diff_threshold = (scanCfg.diff_threshold || 0.035) * 1.5;
+
+      if (mode === "audio_asr") {
+        log("开始 AI 听译：解码音频为 16kHz 单声道 WAV...");
+        const events = await AI.transcribeAudioAsr({
+          cfg, blob: state.currentVideoBlob,
+          slot: S.resolveSlot(cfg, "audio_asr"),
+          ctrl, on_log: log, on_progress: progress,
+        });
+        let out = events;
+        if (scanCfg.dedup_adjacent_text !== false && Scanner.mergeDuplicateEvents) {
+          const before = out.length;
+          out = Scanner.mergeDuplicateEvents(out);
+          log(`已自动合并同句/分段重复字幕：${before} → ${out.length} 条`);
+        }
+        state.currentSubs = out;
+        await S.saveSubs(pid, out);
+        renderSubsTable();
+        updateLiveOverlay();
+        syncSavedJobCardFromSubs();
+        return { count: out.length };
+      }
+
+      // Browser frame extraction + contact sheets
+      log(`开始浏览器抽帧（${scanCfg.scan_fps} fps）并合并画面不变时间段...`);
+      const scanRes = await Scanner.scanVideo({
+        src: state.currentVideoUrl,
+        video_element: $("#videoPlayer"),
+        scan_cfg: scanCfg,
+        project_id: pid,
+        control: ctrl,
+        storage: S,
+        on_log: log,
+        on_progress: progress,
+      });
+      if (scanRes.cancelled) return { cancelled: true };
+      await renderSheetsPreview(pid);
+      let events = scanRes.events || [];
+      log(`抽帧完成：共扫描 ${scanRes.sampled} 帧，检出 ${events.length} 条候选硬字幕，生成 ${(scanRes.sheets || []).length} 张拼图`);
+
+      if (mode === "vision_api" && events.length) {
+        progress({ pct: 60, stage: "正在调用视觉 AI 识字翻译", detail: `0 / ${(scanRes.sheets || []).length} 张` });
+        events = await AI.visionOcrSheets({
+          cfg, events, sheets: scanRes.sheets || [],
+          orig_title: (state.currentMeta && state.currentMeta.title) || "",
+          slot: S.resolveSlot(cfg, "vision_ocr"),
+          ctrl, on_log: log, on_progress: progress,
+        });
+        const before = events.length;
+        events = Scanner.mergeDuplicateEvents(events);
+        if (events.length < before) log(`已自动合并同句/分段重复字幕：${before} → ${events.length} 条`);
+      } else if (mode === "scan_only") {
+        log("只打轴模式：已保留抽帧时间段，请手动填写/听译字幕。");
+      }
+      state.currentSubs = events;
+      await S.saveSubs(pid, events);
+      renderSubsTable();
+      updateLiveOverlay();
+      syncSavedJobCardFromSubs();
+      return { count: events.length };
+    });
+  }
+
+  async function doTranslate() {
+    if (!state.currentPid) { alertModal("请先选择项目"); return; }
+    if (!state.currentSubs.length) { alertModal("暂无字幕数据，请先执行「① 提取字幕」"); return; }
+    const pid = state.currentPid;
+    const subsSnapshot = JSON.parse(JSON.stringify(state.currentSubs));
+    await runAsyncJob("② AI 翻译 & 全片自动查错", async ({ ctrl, log, progress }) => {
+      const cfg = state.config || {};
+      const origTitle = (state.currentMeta && state.currentMeta.title) || "";
+      const { events, delivery } = await AI.translateAndAuditText(subsSnapshot, cfg, origTitle, ctrl, log, progress);
+      state.currentSubs = events;
+      await S.saveSubs(pid, events);
+      if (state.currentMeta) {
+        state.currentMeta.delivery = delivery;
+        await S.saveProjectMeta(state.currentMeta);
+      }
+      renderDelivery(delivery);
+      renderSubsTable();
+      updateLiveOverlay();
+      syncSavedJobCardFromSubs();
+      return { delivery };
+    });
+  }
+
+  async function doVisionRecheck() {
+    if (!state.currentPid) { alertModal("请先选择项目"); return; }
+    if (!state.currentSubs.length) { alertModal("暂无字幕数据，请先提取字幕"); return; }
+    let targetIds = Array.from(state.selectedSubIds);
+    if (!targetIds.length) targetIds = state.currentSubs.filter((e) => String(e.warning || "").trim()).map((e) => e.id);
+    if (!targetIds.length) { alertModal("请先勾选要复核的字幕行，或先运行「② AI 翻译 & 自动查错」生成警告行"); return; }
+    const pid = state.currentPid;
+    const subsSnapshot = JSON.parse(JSON.stringify(state.currentSubs));
+    await runAsyncJob("视觉 AI 复核可疑行", async ({ ctrl, log, progress }) => {
+      const cfg = state.config || {};
+      const pending = await AI.visionRecheckRows({
+        cfg, project_id: pid, events: subsSnapshot, target_ids: targetIds,
+        orig_title: (state.currentMeta && state.currentMeta.title) || "",
+        slot: S.resolveSlot(cfg, "vision_ocr"),
+        ctrl, on_log: log, on_progress: progress,
+      });
+      state.pendingRecheck = pending;
+      renderSubsTable();
+      syncSavedJobCardFromSubs();
+      showLog("👁️ 视觉复核完成（待应用）", `复核 ${pending.reviewed_ids.length} 行，修正 ${pending.changes.length} 条。请点「✅ 应用复核结果到字幕轴」。`);
+      return pending;
+    });
+  }
+
+  async function applyPendingRecheck() {
+    if (!state.currentPid || !state.pendingRecheck) return;
+    const pending = state.pendingRecheck;
+    const res = AI.applyRecheckToEvents(state.currentSubs, pending);
+    let subs = res.events;
+    if ($("#hcDedupAdj") && $("#hcDedupAdj").checked && Scanner.mergeDuplicateEvents) {
+      subs = Scanner.mergeDuplicateEvents(subs);
+    }
+    state.currentSubs = subs;
+    state.pendingRecheck = null;
+    await S.saveSubs(state.currentPid, subs);
+    await S.saveRecheckPending(state.currentPid, null);
+    renderSubsTable();
+    updateLiveOverlay();
+    syncSavedJobCardFromSubs();
+    showLog("✅ 已应用复核结果到字幕轴", `共正式写入 ${res.applied} 条修正字幕并清除标黄（自动合并重复句后共 ${subs.length} 条）`);
+  }
+
+  async function discardPendingRecheck() {
+    if (!state.currentPid) return;
+    state.pendingRecheck = null;
+    await S.saveRecheckPending(state.currentPid, null);
+    renderSubsTable();
+    syncSavedJobCardFromSubs();
+    showLog("已丢弃暂存的视觉复核结果", "");
+  }
+
+  function downloadTextFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (_) {} }, 500);
+  }
+
+  function exportAss() {
+    if (!state.currentSubs.length) { alertModal("暂无可导出的字幕，请先提取/翻译或手动添加字幕"); return; }
+    const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+    const ocrMode = (state.currentMeta && state.currentMeta.ocr_mode) || ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
+    subCfg.ocr_mode = ocrMode;
+    subCfg.auto_follow_pos = false;
+    if (ocrMode !== "vision_api") subCfg.auto_match_font = false;
+    const title = (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio";
+    const content = A.buildAssContent(state.currentSubs, subCfg, title);
+    const base = (state.currentPid || "subtitles").replace(/[^\w.-]+/g, "_");
+    downloadTextFile(`${base}.ass`, "\ufeff" + content, "text/plain;charset=utf-8");
+    showLog("⬇️ 已导出 .ass 字幕", `${base}.ass · 共 ${state.currentSubs.length} 条`);
+  }
+
+  function exportSrt() {
+    if (!state.currentSubs.length) { alertModal("暂无可导出的字幕，请先提取/翻译或手动添加字幕"); return; }
+    const content = A.buildSrtContent(state.currentSubs);
+    const base = (state.currentPid || "subtitles").replace(/[^\w.-]+/g, "_");
+    downloadTextFile(`${base}.srt`, "\ufeff" + content, "text/plain;charset=utf-8");
+    showLog("⬇️ 已导出 .srt 字幕", `${base}.srt · 共 ${state.currentSubs.length} 条`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 3: TARGETS (93-member catalog + local avatars)
+  // ---------------------------------------------------------------------------
+  function loadCatalog() {
+    state.catalog = (C.BUILTIN_CATALOG || []).map((c) => Object.assign({}, c, { avatar: `./avatars/${c.id}.jpg` }));
+    renderTargetsPage();
+    renderRadar();
+  }
+
+  function renderTargetsPage() {
+    const targets = (state.config && state.config.radar && state.config.radar.targets) || [];
+    const trackedKeys = new Set(targets.map((t) => String(t.id || t.cn || "").toLowerCase()));
+    if ($("#trackedCount")) $("#trackedCount").textContent = targets.length;
+    if ($("#navTargetCount")) $("#navTargetCount").textContent = targets.length;
+    const q = (($("#catalogFilter") && $("#catalogFilter").value) || "").trim().toLowerCase();
+    const filtered = state.catalog.filter((c) => {
+      if (state.agencyFilter && c.agency !== state.agencyFilter) return false;
+      if (q && !`${c.cn} ${c.sub} ${c.agency} ${(c.aliases || []).join(" ")}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const grid = $("#catalogGrid");
+    if (grid) {
+      grid.innerHTML = filtered.map((c) => {
+        const isTracked = trackedKeys.has(String(c.id || c.cn || "").toLowerCase());
+        return `
+          <div class="portrait-card ${isTracked ? "tracked" : ""}" data-cid="${escapeAttr(c.id)}">
+            <img src="${escapeAttr(c.avatar)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;portrait-placeholder&quot;>${escapeHtml(String(c.cn || "?").slice(0, 2))}</div>'" />
+            <div class="portrait-badge">${isTracked ? "✓ 已追踪" : "+ 加入"}</div>
+            <div class="portrait-overlay">
+              <div class="portrait-name">${escapeHtml(c.cn)}</div>
+              <div class="portrait-sub">${escapeHtml(c.sub || c.agency || "")}</div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+    $$(".portrait-card").forEach((card) => {
+      card.onclick = () => {
+        const item = state.catalog.find((x) => x.id === card.dataset.cid);
+        if (!item) return;
+        const list = state.config.radar.targets;
+        const idx = list.findIndex((t) => String(t.id || t.cn || "").toLowerCase() === String(item.id).toLowerCase());
+        if (idx >= 0) list.splice(idx, 1);
+        else {
+          list.push({
+            id: item.id, agency: item.agency, cn: item.cn, sub: item.sub, query: item.query,
+            bili_kw: item.bili_kw, aliases: item.aliases || [], yt_search: item.yt_search || "",
+            require_jp_kana: item.require_jp_kana !== false,
+            hardsub_required: item.hardsub_required !== false,
+          });
+        }
+        renderTargetsPage();
+      };
+    });
+    const grid2 = $("#trackedGrid");
+    if (grid2) {
+      grid2.innerHTML = targets.length
+        ? targets.map((t, idx) => {
+            const item = state.catalog.find((c) => c.id === t.id);
+            const ava = (item && item.avatar) || "";
+            return `
+              <div class="tracked-item">
+                ${ava ? `<img class="mini-ava" src="${escapeAttr(ava)}" onerror="this.style.display='none'" />` : `<div class="mini-ava">${escapeHtml(String(t.cn || "?").slice(0, 2))}</div>`}
+                <div class="tracked-info">
+                  <div class="t-name">${escapeHtml(t.cn)}</div>
+                  <div class="t-meta"><span>搜索词：${escapeHtml(t.query)}</span> · <span>B站查重：${escapeHtml(t.bili_kw)}</span></div>
+                </div>
+                <div class="tracked-ops">
+                  <label class="chip" style="padding:2px 7px;font-size:11px"><input type="checkbox" class="t-hardsub" data-idx="${idx}" ${t.hardsub_required !== false ? "checked" : ""} /> 必须带原生字幕</label>
+                  <label class="chip" style="padding:2px 7px;font-size:11px"><input type="checkbox" class="t-kana" data-idx="${idx}" ${t.require_jp_kana !== false ? "checked" : ""} /> 仅抓日语标题</label>
+                  <button class="btn-mini btn-danger t-del" data-idx="${idx}">移除</button>
+                </div>
+              </div>`;
+          }).join("")
+        : `<div class="empty-state">尚未添加追踪目标，点击左侧头像卡片即可加入！</div>`;
+    }
+    $$(".t-hardsub").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].hardsub_required = cb.checked; }; });
+    $$(".t-kana").forEach((cb) => { cb.onchange = () => { targets[Number(cb.dataset.idx)].require_jp_kana = cb.checked; }; });
+    $$(".t-del").forEach((b) => { b.onclick = () => { targets.splice(Number(b.dataset.idx), 1); renderTargetsPage(); }; });
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 4: CHANNELS
+  // ---------------------------------------------------------------------------
+  function renderChannelsPage() {
+    const r = (state.config && state.config.radar) || {};
+    if ($("#cfgExclShortSec")) $("#cfgExclShortSec").value = r.excluded_short_max_sec || 180;
+    const renderList = (elId, arr, kind) => {
+      const el = $(elId);
+      if (!el) return;
+      el.innerHTML = (arr && arr.length)
+        ? arr.map((ch, idx) => `
+            <div class="ch-item">
+              <div class="mini-ava">${kind === "fav" ? "⭐" : "🚫"}</div>
+              <div class="tracked-info">
+                <div class="t-name">${escapeHtml(ch.name || ch.handle || "")}</div>
+                <div class="t-meta"><span>${escapeHtml(ch.handle || ch.url || "")}</span> ${ch.subs ? `· <span>${escapeHtml(ch.subs)} 粉</span>` : ""}</div>
+              </div>
+              <button class="btn-mini btn-danger ch-del" data-kind="${kind}" data-idx="${idx}">移除</button>
+            </div>`).join("")
+        : `<div class="empty-state">${kind === "fav" ? "暂无收藏的切片频道" : "暂无避雷的短切频道"}</div>`;
+    };
+    renderList("#favChList", r.favorite_channels || [], "fav");
+    renderList("#blkChList", r.excluded_channels || [], "blk");
+    $$(".ch-del").forEach((b) => {
+      b.onclick = () => {
+        const arr = b.dataset.kind === "fav" ? state.config.radar.favorite_channels : state.config.radar.excluded_channels;
+        arr.splice(Number(b.dataset.idx), 1);
+        renderChannelsPage();
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 5: RULES, SPECIAL RULES & GLOSSARY
+  // ---------------------------------------------------------------------------
+  function renderRulesPage() {
+    const r = (state.config && state.config.radar) || {};
+    const s = (state.config && state.config.subtitles) || {};
+    if ($("#cfgWindowDays")) $("#cfgWindowDays").value = String(r.window_days || 7);
+    if ($("#cfgDailyQuota")) $("#cfgDailyQuota").value = r.daily_quota || 5;
+    if ($("#cfgMinDur")) $("#cfgMinDur").value = r.min_duration_sec === undefined ? 15 : r.min_duration_sec;
+    if ($("#cfgMaxDur")) {
+      const md = Math.min(MAX_DURATION_SEC, Number(r.max_duration_sec || MAX_DURATION_SEC));
+      $("#cfgMaxDur").value = md;
+      $("#cfgMaxDur").max = String(MAX_DURATION_SEC);
+    }
+    if ($("#cfgMinSubs")) $("#cfgMinSubs").value = r.min_channel_subs === undefined ? 5000 : r.min_channel_subs;
+    if ($("#cfgMinViews")) $("#cfgMinViews").value = r.min_views_fallback === undefined ? 15000 : r.min_views_fallback;
+    if ($("#cfgIncludeShorts")) $("#cfgIncludeShorts").checked = r.include_shorts !== false;
+    if ($("#cfgReqHardsub")) $("#cfgReqHardsub").checked = r.require_hardsub_group !== false;
+    if ($("#cfgMarkDanmaku")) $("#cfgMarkDanmaku").checked = r.mark_danmaku !== false;
+    const fontVal = s.font_name || "Noto Sans SC Black";
+    const curated = (C.CURATED_BILI_FONTS || []).includes(fontVal);
+    if ($("#cfgFontPreset")) $("#cfgFontPreset").value = curated ? fontVal : "__custom__";
+    if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = curated ? "none" : "block";
+    if ($("#cfgFontName")) $("#cfgFontName").value = fontVal;
+    if ($("#cfgMv1")) $("#cfgMv1").value = s.mv1 === undefined ? 165 : s.mv1;
+    if ($("#cfgMv2")) $("#cfgMv2").value = s.mv2 === undefined ? 315 : s.mv2;
+    if ($("#cfgMvBig")) $("#cfgMvBig").value = s.mv_big === undefined ? 230 : s.mv_big;
+    if ($("#cfgOwnBili")) $("#cfgOwnBili").value = r.own_bili_author || "";
+    if ($("#cfgBioTpl")) $("#cfgBioTpl").value = (state.config.delivery && state.config.delivery.bio_template) || "";
+    renderSpecialRulesList();
+    renderGlossaryList();
+  }
+
+  function renderSpecialRulesList() {
+    const list = (state.config && state.config.radar && state.config.radar.special_rules) || [];
+    const el = $("#specialRulesList");
+    if (!el) return;
+    el.innerHTML = list.length
+      ? list.map((sr, idx) => `
+          <div class="special-rule-card">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <label class="chip" style="padding:3px 8px"><input type="checkbox" class="sr-en" data-idx="${idx}" ${sr.enabled !== false ? "checked" : ""} /> 启用</label>
+              <input class="input sr-name" data-idx="${idx}" value="${escapeAttr(sr.name || "")}" style="flex:1.4" placeholder="规则名称（如：新 GTA 服高热度专区）" />
+              <span class="muted small">最低播放量</span>
+              <input type="number" class="input sr-views" data-idx="${idx}" value="${sr.min_views || 20000}" style="width:96px" />
+              <button class="btn-mini btn-danger sr-del" data-idx="${idx}">删除</button>
+            </div>
+            <input class="input full sr-qs" data-idx="${idx}" value="${escapeAttr((sr.queries || []).join(" , "))}" placeholder="YouTube 搜索词（多个用英文逗号隔开，如：GTA ぶいすぽ 切り抜き, GTA にじさんじ 切り抜き）" />
+          </div>`).join("")
+      : `<div class="muted small">暂无特殊规则，点右上角「+ 新增关注话题」即可追踪大型联动/新服爆款</div>`;
+    $$(".sr-en").forEach((el) => { el.onchange = () => { list[Number(el.dataset.idx)].enabled = el.checked; }; });
+    $$(".sr-name").forEach((el) => { el.oninput = () => { list[Number(el.dataset.idx)].name = el.value; }; });
+    $$(".sr-views").forEach((el) => { el.oninput = () => { list[Number(el.dataset.idx)].min_views = Number(el.value || 0); }; });
+    $$(".sr-qs").forEach((el) => { el.oninput = () => { list[Number(el.dataset.idx)].queries = el.value.split(",").map((x) => x.trim()).filter(Boolean); }; });
+    $$(".sr-del").forEach((el) => { el.onclick = () => { list.splice(Number(el.dataset.idx), 1); renderSpecialRulesList(); }; });
+  }
+
+  function renderGlossaryList() {
+    const list = (state.config && state.config.glossary) || [];
+    const el = $("#glossaryList");
+    if (!el) return;
+    el.innerHTML = list.map((g, idx) => `
+      <div class="glossary-row">
+        <input class="input gl-ja" data-idx="${idx}" value="${escapeAttr(g.ja || "")}" placeholder="外语原词" />
+        <input class="input gl-zh" data-idx="${idx}" value="${escapeAttr(g.zh || "")}" placeholder="固定中文译名" />
+        <button class="btn-mini btn-danger gl-del" data-idx="${idx}">删除</button>
+      </div>`).join("");
+    $$(".gl-ja").forEach((inp) => { inp.oninput = () => { list[Number(inp.dataset.idx)].ja = inp.value; }; });
+    $$(".gl-zh").forEach((inp) => { inp.oninput = () => { list[Number(inp.dataset.idx)].zh = inp.value; }; });
+    $$(".gl-del").forEach((b) => { b.onclick = () => { list.splice(Number(b.dataset.idx), 1); renderGlossaryList(); }; });
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 6: MODELS & BILIBILI CONFIG
+  // ---------------------------------------------------------------------------
+  function renderModelsPage() {
+    const llm = (state.config && state.config.llm) || {};
+    const def = llm.default || {};
+    if ($("#cfgDefUrl")) $("#cfgDefUrl").value = def.base_url || "";
+    if ($("#cfgDefKey")) $("#cfgDefKey").value = def.api_key || "";
+    if ($("#cfgDefModel")) $("#cfgDefModel").value = def.model || "";
+    if ($("#cfgProxyMode")) $("#cfgProxyMode").value = def.proxy_mode || "proxy";
+    if ($("#cfgProxyBase")) $("#cfgProxyBase").value = S.getProxyBase ? S.getProxyBase() : "";
+    if ($("#cfgBiliCookie")) $("#cfgBiliCookie").value = S.getBiliCookie ? S.getBiliCookie() : "";
+    if ($("#fetchedModelsList") && state.fetchedGatewayModels.length) {
+      $("#fetchedModelsList").innerHTML = state.fetchedGatewayModels.map((m) => `<option value="${escapeAttr(m)}"></option>`).join("");
+    }
+    renderSlotBoxes();
+  }
+
+  function renderSlotBoxes() {
+    const llm = (state.config && state.config.llm) || {};
+    const container = $("#slotsContainer");
+    if (!container) return;
+    container.innerHTML = SLOT_DEFS.map((sd) => {
+      const s = llm[sd.key] || {};
+      const isCustom = Boolean(String(s.base_url || "").trim() || String(s.api_key || "").trim());
+      return `
+        <div class="slot-box" data-slot="${sd.key}">
+          <div class="field-label" style="color:var(--gold);margin-top:0"><strong>${sd.title}</strong><span>${sd.desc}</span></div>
+          <div class="slot-dual">
+            <div class="slot-col ${!isCustom ? "active-col" : "dim-col"}" data-col="gateway">
+              <label class="slot-radio"><input type="radio" name="mode_${sd.key}" value="gateway" ${!isCustom ? "checked" : ""} /> 🔌 跟随全局默认</label>
+              <input class="input full slot-gw-model" data-slot="${sd.key}" value="${escapeAttr(s.model || "")}" placeholder="模型名（留空跟随全局）" style="padding:5px 8px;font-size:12px" />
+            </div>
+            <div class="slot-col ${isCustom ? "active-col" : "dim-col"}" data-col="custom">
+              <label class="slot-radio"><input type="radio" name="mode_${sd.key}" value="custom" ${isCustom ? "checked" : ""} /> ✍️ 自定义独立 API</label>
+              <input class="input full slot-c-url" value="${escapeAttr(s.base_url || "")}" placeholder="接口地址（可简写 deepseek / 端口号）" style="margin-bottom:5px;padding:5px 8px;font-size:12px" />
+              <div class="row-2">
+                <input type="password" class="input full slot-c-key" value="${escapeAttr(s.api_key || "")}" placeholder="API Key" style="padding:5px 8px;font-size:12px" />
+                <input class="input full slot-c-model" value="${escapeAttr(s.model || "")}" placeholder="模型名" style="padding:5px 8px;font-size:12px" />
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }).join("");
+    $$(".slot-box").forEach((box) => {
+      const key = box.dataset.slot;
+      box.querySelectorAll(`input[name="mode_${key}"]`).forEach((rad) => {
+        rad.onchange = () => {
+          const isC = rad.value === "custom";
+          box.querySelector('[data-col="gateway"]').className = `slot-col ${!isC ? "active-col" : "dim-col"}`;
+          box.querySelector('[data-col="custom"]').className = `slot-col ${isC ? "active-col" : "dim-col"}`;
+        };
+      });
+    });
+  }
+
+  function collectModelsConfig() {
+    const def = {
+      base_url: normalizeCustomUrl($("#cfgDefUrl") ? $("#cfgDefUrl").value : ""),
+      api_key: ($("#cfgDefKey") && $("#cfgDefKey").value.trim()) || "",
+      model: ($("#cfgDefModel") && $("#cfgDefModel").value.trim()) || "",
+      proxy_mode: ($("#cfgProxyMode") && $("#cfgProxyMode").value) || "proxy",
+    };
+    const llmOut = { default: def };
+    for (const sd of SLOT_DEFS) {
+      const box = document.querySelector(`.slot-box[data-slot="${sd.key}"]`);
+      if (!box) continue;
+      const checked = box.querySelector(`input[name="mode_${sd.key}"]:checked`);
+      const mode = checked ? checked.value : "gateway";
+      llmOut[sd.key] = mode === "custom"
+        ? {
+            base_url: normalizeCustomUrl(box.querySelector(".slot-c-url").value),
+            api_key: box.querySelector(".slot-c-key").value.trim(),
+            model: box.querySelector(".slot-c-model").value.trim(),
+          }
+        : { base_url: "", api_key: "", model: box.querySelector(".slot-gw-model").value.trim() };
+    }
+    state.config.llm = llmOut;
+    const pb = $("#cfgProxyBase") ? $("#cfgProxyBase").value.trim() : "";
+    if (S.setProxyBase) S.setProxyBase(pb);
+  }
+
+  async function testBiliNav() {
+    const statusEl = $("#biliNavStatus");
+    const rawInput = ($("#cfgBiliCookie") && $("#cfgBiliCookie").value.trim()) || "";
+    const cookie = S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput(rawInput) : rawInput;
+    if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在通过 /api/bili/nav 测试 B 站登录态..."; }
+    try {
+      const data = await P.biliNav(cookie);
+      if (data && data.isLogin) {
+        if (statusEl) {
+          statusEl.className = "pw-cookie-status ok";
+          statusEl.textContent = `✅ 登录有效：${data.uname || "（未知昵称）"} · UID ${data.mid || 0}`;
+        }
+        showLog("🧪 B 站登录态有效", `昵称：${data.uname}\nUID：${data.mid}`);
+      } else {
+        if (statusEl) {
+          statusEl.className = "pw-cookie-status err";
+          statusEl.textContent = `⚠️ 未登录或 Cookie 失效（code=${data && data.code !== undefined ? data.code : "?"}，${(data && data.message) || "未登录"}）`;
+        }
+        showLog("🧪 B 站登录态无效", `code=${data && data.code} · ${(data && data.message) || ""}`);
+      }
+      return data;
+    } catch (e) {
+      if (statusEl) {
+        statusEl.className = "pw-cookie-status err";
+        statusEl.textContent = `❌ 测试失败：${e.message || e}`;
+      }
+      showLog("❌ B 站登录态测试失败", e.message || String(e));
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // PAGE 7: CUSTOM AI TOOLS
+  // ---------------------------------------------------------------------------
+  function renderSidebarCustomTools() {
+    const pinned = (state.config && state.config.custom_tools || [])
+      .map((t, idx) => Object.assign({}, t, { _idx: idx }))
+      .filter((t) => t.enabled === true && t.pin_sidebar === true);
+    const wrap = $("#sbCustomWrap");
+    const nav = $("#sbCustomNav");
+    if (!wrap || !nav) return;
+    if (!pinned.length) { wrap.style.display = "none"; return; }
+    wrap.style.display = "block";
+    nav.innerHTML = pinned.map((t) => `
+      <button class="nav-item sb-ct-btn" data-tidx="${t._idx}">
+        <span class="ico">⚡</span><span>${escapeHtml(String(t.name || "自定义功能").slice(0, 12))}</span>
+      </button>`).join("");
+    $$(".sb-ct-btn").forEach((btn) => {
+      btn.onclick = () => {
+        state.selectedToolIdx = Number(btn.dataset.tidx);
+        switchPage("custom_ai");
+        renderCustomToolsPage();
+      };
+    });
+  }
+
+  function renderCustomToolsPage() {
+    const list = (state.config && state.config.custom_tools) || [];
+    if (state.selectedToolIdx >= list.length) state.selectedToolIdx = Math.max(0, list.length - 1);
+    renderSidebarCustomTools();
+    const listEl = $("#customToolList");
+    if (listEl) {
+      listEl.innerHTML = list.length
+        ? list.map((t, idx) => `
+            <div class="tracked-item" style="cursor:pointer;${idx === state.selectedToolIdx ? "border-color:var(--border-gold);background:var(--gold-soft)" : ""};${t.enabled ? "" : "opacity:0.62"}" data-tidx="${idx}">
+              <div class="mini-ava">${t.enabled ? "✨" : "💤"}</div>
+              <div class="tracked-info">
+                <div class="t-name">${escapeHtml(t.name || "未命名功能")}</div>
+                <div class="t-meta">
+                  <span>${t.enabled ? "已启用" : "未启用"}</span>
+                  ${t.pin_sidebar ? `· <span style="color:var(--gold)">📌 侧边栏</span>` : ""}
+                </div>
+              </div>
+              <label class="switch" title="启用/关闭" onclick="event.stopPropagation()">
+                <input type="checkbox" class="ct-card-en" data-tidx="${idx}" ${t.enabled ? "checked" : ""} />
+                <span class="slider"></span>
+              </label>
+              <button class="btn-mini btn-danger ct-del" data-tidx="${idx}">删</button>
+            </div>`).join("")
+        : `<div class="empty-state">点右上角「+ 新建自定义功能」创建你自己的 AI 快捷工具</div>`;
+    }
+    $$("#customToolList .tracked-item").forEach((el) => {
+      el.onclick = (ev) => {
+        if (ev.target.classList.contains("ct-del") || ev.target.closest(".switch")) return;
+        state.selectedToolIdx = Number(el.dataset.tidx);
+        renderCustomToolsPage();
+      };
+    });
+    $$(".ct-card-en").forEach((cb) => {
+      cb.onchange = () => { list[Number(cb.dataset.tidx)].enabled = cb.checked; renderCustomToolsPage(); };
+    });
+    $$(".ct-del").forEach((b) => {
+      b.onclick = () => { list.splice(Number(b.dataset.tidx), 1); renderCustomToolsPage(); };
+    });
+    const cur = list[state.selectedToolIdx];
+    if (cur) {
+      if ($("#ctName")) $("#ctName").value = cur.name || "";
+      if ($("#ctSlot")) $("#ctSlot").value = cur.slot || "default";
+      if ($("#ctEnabled")) $("#ctEnabled").checked = Boolean(cur.enabled);
+      if ($("#ctPinSidebar")) $("#ctPinSidebar").checked = Boolean(cur.pin_sidebar);
+      if ($("#ctApiUrl")) $("#ctApiUrl").value = cur.custom_base_url || "";
+      if ($("#ctApiKey")) $("#ctApiKey").value = cur.custom_api_key || "";
+      if ($("#ctApiModel")) $("#ctApiModel").value = cur.custom_model || "";
+      if ($("#ctSystemPrompt")) $("#ctSystemPrompt").value = cur.system_prompt || "";
+      if ($("#ctCustomApiRow")) $("#ctCustomApiRow").style.display = cur.slot === "custom" ? "grid" : "none";
+    }
+  }
+
+  function syncCurrentCustomTool() {
+    const list = (state.config && state.config.custom_tools) || [];
+    const cur = list[state.selectedToolIdx];
+    if (!cur) return;
+    cur.name = ($("#ctName") && $("#ctName").value.trim()) || "";
+    cur.slot = ($("#ctSlot") && $("#ctSlot").value) || "default";
+    cur.enabled = Boolean($("#ctEnabled") && $("#ctEnabled").checked);
+    cur.pin_sidebar = Boolean($("#ctPinSidebar") && $("#ctPinSidebar").checked);
+    cur.custom_base_url = normalizeCustomUrl(($("#ctApiUrl") && $("#ctApiUrl").value) || "");
+    cur.custom_api_key = ($("#ctApiKey") && $("#ctApiKey").value.trim()) || "";
+    cur.custom_model = ($("#ctApiModel") && $("#ctApiModel").value.trim()) || "";
+    cur.system_prompt = ($("#ctSystemPrompt") && $("#ctSystemPrompt").value) || "";
+    renderSidebarCustomTools();
+  }
+
+  async function runCustomTool() {
+    syncCurrentCustomTool();
+    const cur = ((state.config && state.config.custom_tools) || [])[state.selectedToolIdx] || {};
+    if (!cur.enabled) { alertModal("该功能目前处于关闭状态，请先打开「启用此功能」滑块开关！"); return; }
+    const outEl = $("#ctOutput");
+    if (outEl) outEl.value = "正在调用 AI 生成中...";
+    try {
+      let slot;
+      if (cur.slot === "custom" && cur.custom_base_url && cur.custom_model) {
+        slot = { base_url: normalizeCustomUrl(cur.custom_base_url), api_key: cur.custom_api_key || "", model: cur.custom_model, proxy_mode: "proxy" };
+      } else if (cur.slot === "default") {
+        slot = S.resolveSlot(state.config, "default");
+      } else {
+        slot = S.resolveSlot(state.config, cur.slot === "custom" ? "default" : cur.slot);
+      }
+      if (!slot.base_url || !slot.model) throw new Error("请先在「🔌 AI 与 B 站配置」填好对应环节的 API 与模型名");
+      let userInput = ($("#ctUserInput") && $("#ctUserInput").value) || "";
+      if ($("#ctAttachRadar") && $("#ctAttachRadar").checked) {
+        const titles = (state.radar.candidates || []).slice(0, 25).map((c) => `- [${(c.vtubers || [c.agency || ""]).join(",")}] ${c.title} (${Number(c.views || 0)}播)`);
+        userInput += "\n\n【今日雷达候选列表】\n" + titles.join("\n");
+      }
+      const msgs = [];
+      if (cur.system_prompt && cur.system_prompt.trim()) msgs.push({ role: "system", content: cur.system_prompt.trim() });
+      msgs.push({ role: "user", content: userInput.trim() || "请开始" });
+      const output = await P.aiChat({ base_url: slot.base_url, api_key: slot.api_key, model: slot.model, messages: msgs, temperature: 0.3, proxy_mode: slot.proxy_mode });
+      if (outEl) outEl.value = output || "";
+      showLog("✅ 自定义功能运行完成", `使用模型：${slot.model}`);
+    } catch (e) {
+      if (outEl) outEl.value = "❌ 出错：" + (e.message || String(e));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scan settings / ROI canvas (max 6 zones)
+  // ---------------------------------------------------------------------------
+  function clampRoiBoxLocal(r) {
+    return Scanner.clampRoiBox ? Scanner.clampRoiBox(r) : [80, 1840, 750, 1055];
+  }
+
+  function updateWbScanUi() {
+    const scan = (state.config && state.config.scan) || {};
+    const fps = Math.max(1, Math.min(10, Number(scan.scan_fps || 2)));
+    if ($("#wbScanFps")) $("#wbScanFps").value = String(fps);
+    if ($("#hcScanFps")) $("#hcScanFps").value = fps;
+    if ($("#hcScanFpsRange")) $("#hcScanFpsRange").value = fps;
+    const presetKey = scan.roi_preset || "wide_bottom";
+    if ($("#wbRoiPreset")) $("#wbRoiPreset").value = (presetKey === "wide_bottom" || presetKey === "full_frame") ? presetKey : "custom";
+    if ($("#hcMinSubDur")) $("#hcMinSubDur").value = scan.min_sub_duration === undefined ? 0.25 : scan.min_sub_duration;
+    if ($("#hcDedupAdj")) $("#hcDedupAdj").checked = scan.dedup_adjacent_text !== false;
+    if ($("#hcDiffThreshold")) $("#hcDiffThreshold").value = scan.diff_threshold === undefined ? 0.035 : scan.diff_threshold;
+    if ($("#hcSheetRows")) $("#hcSheetRows").value = scan.sheet_rows || 25;
+  }
+
+  function syncRoiInputsFromActive() {
+    if (!state.hcRois.length) state.hcRois = [[...ROI_PRESETS.wide_bottom]];
+    state.hcActiveZone = Math.max(0, Math.min(state.hcRois.length - 1, state.hcActiveZone));
+    const cur = clampRoiBoxLocal(state.hcRois[state.hcActiveZone]);
+    state.hcRois[state.hcActiveZone] = cur;
+    if ($("#hcRoiX0")) $("#hcRoiX0").value = cur[0];
+    if ($("#hcRoiX1")) $("#hcRoiX1").value = cur[1];
+    if ($("#hcRoiY0")) $("#hcRoiY0").value = cur[2];
+    if ($("#hcRoiY1")) $("#hcRoiY1").value = cur[3];
+  }
+
+  function renderRoiCanvas() {
+    const layer = $("#hcRoiBoxesLayer");
+    const stage = $("#hcRoiPreviewStage");
+    if (!layer || !stage) return;
+    syncRoiInputsFromActive();
+    const total = state.hcRois.length;
+    const sumEl = $("#hcRoiZoneSummary");
+    if (sumEl) sumEl.textContent = `共 ${total} / 6 个扫描区 · 当前选中 #${state.hcActiveZone + 1}（可拖拽移动或拉边角缩放）`;
+    const delBtn = $("#btnDelRoiZone");
+    if (delBtn) delBtn.style.display = total > 1 ? "inline-block" : "none";
+    const dirs = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+    layer.innerHTML = state.hcRois.map((raw, zi) => {
+      const [x0, x1, y0, y1] = clampRoiBoxLocal(raw);
+      const isAct = zi === state.hcActiveZone;
+      const handles = isAct ? dirs.map((d) => `<div class="roi-handle h-${d}" data-dir="${d}"></div>`).join("") : "";
+      return `
+        <div class="roi-preview-box ${isAct ? "active" : ""}" data-zi="${zi}"
+             style="left:${(x0 / 1920) * 100}%;width:${((x1 - x0) / 1920) * 100}%;top:${(y0 / 1080) * 100}%;height:${((y1 - y0) / 1080) * 100}%">
+          <span class="roi-preview-lbl">#${zi + 1} ${x0}..${x1} × ${y0}..${y1}</span>
+          ${handles}
+        </div>`;
+    }).join("");
+    layer.querySelectorAll(".roi-preview-box").forEach((boxEl) => {
+      boxEl.onpointerdown = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const zi = Number(boxEl.dataset.zi);
+        const handleEl = ev.target.closest(".roi-handle");
+        const dir = handleEl ? handleEl.dataset.dir : "move";
+        if (state.hcActiveZone !== zi) {
+          state.hcActiveZone = zi;
+          renderRoiCanvas();
+          return;
+        }
+        const rect = stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const startX = ev.clientX, startY = ev.clientY;
+        const orig = [...state.hcRois[zi]];
+        const onMove = (mv) => {
+          const dx = Math.round(((mv.clientX - startX) / rect.width) * 1920);
+          const dy = Math.round(((mv.clientY - startY) / rect.height) * 1080);
+          let [x0, x1, y0, y1] = orig;
+          if (dir === "move") {
+            const bw = x1 - x0, bh = y1 - y0;
+            x0 = Math.max(0, Math.min(1920 - bw, x0 + dx));
+            y0 = Math.max(0, Math.min(1080 - bh, y0 + dy));
+            x1 = x0 + bw; y1 = y0 + bh;
+          } else {
+            if (dir.includes("w")) x0 = Math.max(0, Math.min(x1 - 64, x0 + dx));
+            if (dir.includes("e")) x1 = Math.min(1920, Math.max(x0 + 64, x1 + dx));
+            if (dir.includes("n")) y0 = Math.max(0, Math.min(y1 - 40, y0 + dy));
+            if (dir.includes("s")) y1 = Math.min(1080, Math.max(y0 + 40, y1 + dy));
+          }
+          state.hcRois[zi] = [x0, x1, y0, y1];
+          if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+          if ($("#hcRoiX0")) $("#hcRoiX0").value = x0;
+          if ($("#hcRoiX1")) $("#hcRoiX1").value = x1;
+          if ($("#hcRoiY0")) $("#hcRoiY0").value = y0;
+          if ($("#hcRoiY1")) $("#hcRoiY1").value = y1;
+          boxEl.style.left = `${(x0 / 1920) * 100}%`;
+          boxEl.style.width = `${((x1 - x0) / 1920) * 100}%`;
+          boxEl.style.top = `${(y0 / 1080) * 100}%`;
+          boxEl.style.height = `${((y1 - y0) / 1080) * 100}%`;
+          const lbl = boxEl.querySelector(".roi-preview-lbl");
+          if (lbl) lbl.textContent = `#${zi + 1} ${x0}..${x1} × ${y0}..${y1}`;
+        };
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          renderRoiCanvas();
+          syncScanConfigFromDom(true);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      };
+    });
+  }
+
+  function renderCustomRoiPresets() {
+    const listEl = $("#hcCustomRoiList");
+    if (!listEl) return;
+    const hc = (state.config && state.config.scan) || {};
+    const customs = hc.custom_roi_presets || [];
+    const activeId = hc.roi_preset || "";
+    listEl.innerHTML = customs.length
+      ? customs.map((cp, idx) => {
+          const cnt = Array.isArray(cp.rois) && cp.rois.length > 1 ? ` (${cp.rois.length}区)` : "";
+          return `
+            <span class="custom-roi-chip ${cp.id === activeId ? "active" : ""}" data-cidx="${idx}" title="${escapeAttr((cp.rois && cp.rois[0] || cp.roi || []).join(", "))}">
+              <span>📌 ${escapeHtml(cp.name)}${cnt}</span>
+              <button type="button" class="custom-roi-del" data-cidx="${idx}" title="删除预设">×</button>
+            </span>`;
+        }).join("")
+      : `<span class="muted small">暂无自定义预设（调好框体或坐标后可点「💾 存为我的预设」一键保存）</span>`;
+    listEl.querySelectorAll(".custom-roi-chip").forEach((chip) => {
+      chip.onclick = (ev) => {
+        if (ev.target.classList.contains("custom-roi-del")) return;
+        const cp = customs[Number(chip.dataset.cidx)];
+        if (!cp) return;
+        const rois = (Array.isArray(cp.rois) && cp.rois.length) ? cp.rois.map((r) => [...r]) : (Array.isArray(cp.roi) ? [[...cp.roi]] : [[...ROI_PRESETS.wide_bottom]]);
+        state.config.scan = state.config.scan || {};
+        state.config.scan.roi_preset = cp.id;
+        state.config.scan.rois = rois;
+        state.config.scan.roi = [...rois[0]];
+        state.hcRois = rois;
+        state.hcActiveZone = 0;
+        if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+        renderCustomRoiPresets();
+        renderRoiCanvas();
+      };
+    });
+    listEl.querySelectorAll(".custom-roi-del").forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.cidx);
+        const removed = customs.splice(idx, 1)[0];
+        if (removed && state.config.scan && state.config.scan.roi_preset === removed.id) state.config.scan.roi_preset = "custom";
+        renderCustomRoiPresets();
+      };
+    });
+  }
+
+  function renderScanSettingsPage() {
+    const scan = (state.config && state.config.scan) || {};
+    const preset = scan.roi_preset || "wide_bottom";
+    const customMatch = (scan.custom_roi_presets || []).find((cp) => cp.id === preset);
+    if ($("#hcRoiPreset")) $("#hcRoiPreset").value = (preset === "wide_bottom" || preset === "full_frame") ? preset : "custom";
+    if (ROI_PRESETS[preset]) state.hcRois = [[...ROI_PRESETS[preset]]];
+    else if (customMatch && Array.isArray(customMatch.rois) && customMatch.rois.length) state.hcRois = customMatch.rois.map((r) => [...r]);
+    else if (customMatch && Array.isArray(customMatch.roi)) state.hcRois = [[...customMatch.roi]];
+    else if (Array.isArray(scan.rois) && scan.rois.length) state.hcRois = scan.rois.map((r) => [...r]);
+    else state.hcRois = [[...(scan.roi || ROI_PRESETS.wide_bottom)]];
+    state.hcActiveZone = 0;
+    updateWbScanUi();
+    renderCustomRoiPresets();
+    renderRoiCanvas();
+  }
+
+  function syncScanConfigFromDom(autoSave) {
+    const oldCustoms = (state.config.scan && state.config.scan.custom_roi_presets) || [];
+    const curSel = ($("#hcRoiPreset") && $("#hcRoiPreset").value) || "wide_bottom";
+    const activeCustom = oldCustoms.find((cp) => cp.id === (state.config.scan && state.config.scan.roi_preset));
+    const finalPreset = (curSel === "custom" && activeCustom) ? activeCustom.id : curSel;
+    const rois = state.hcRois.map((r) => clampRoiBoxLocal(r));
+    state.config.scan = {
+      scan_fps: Math.max(1, Math.min(10, Number(($("#hcScanFps") && $("#hcScanFps").value) || 2))),
+      roi_preset: finalPreset,
+      roi: [...rois[0]],
+      rois,
+      custom_roi_presets: oldCustoms,
+      min_sub_duration: Math.max(0.08, Number(($("#hcMinSubDur") && $("#hcMinSubDur").value) || 0.25)),
+      dedup_adjacent_text: Boolean($("#hcDedupAdj") && $("#hcDedupAdj").checked),
+      diff_threshold: Math.max(0.005, Math.min(0.2, Number(($("#hcDiffThreshold") && $("#hcDiffThreshold").value) || 0.035))),
+      sheet_rows: Math.max(4, Math.min(25, Number(($("#hcSheetRows") && $("#hcSheetRows").value) || 25))),
+    };
+    if ($("#wbScanFps")) $("#wbScanFps").value = String(state.config.scan.scan_fps);
+    if ($("#wbRoiPreset")) $("#wbRoiPreset").value = (finalPreset === "wide_bottom" || finalPreset === "full_frame") ? finalPreset : "custom";
+    renderCustomRoiPresets();
+    if (autoSave) scheduleAutoSaveConfig("💾 抽帧/扫区设置已自动保存");
+  }
+
+  function collectRulesFromDom() {
+    const r = state.config.radar;
+    r.window_days = Number(($("#cfgWindowDays") && $("#cfgWindowDays").value) || 7);
+    r.daily_quota = Number(($("#cfgDailyQuota") && $("#cfgDailyQuota").value) || 5);
+    r.min_duration_sec = Number(($("#cfgMinDur") && $("#cfgMinDur").value) || 15);
+    let maxDur = Number(($("#cfgMaxDur") && $("#cfgMaxDur").value) || MAX_DURATION_SEC);
+    if (!isFinite(maxDur) || maxDur > MAX_DURATION_SEC) {
+      maxDur = MAX_DURATION_SEC;
+      if ($("#cfgMaxDur")) $("#cfgMaxDur").value = MAX_DURATION_SEC;
+      showLog("⏱ 已自动锁回 660 秒", "纯网页轻量版最长时长硬锁 ≤ 660 秒（11:00）");
+    }
+    r.max_duration_sec = Math.max(15, Math.min(MAX_DURATION_SEC, Math.round(maxDur)));
+    r.min_channel_subs = Number(($("#cfgMinSubs") && $("#cfgMinSubs").value) || 5000);
+    r.min_views_fallback = Number(($("#cfgMinViews") && $("#cfgMinViews").value) || 15000);
+    r.include_shorts = Boolean($("#cfgIncludeShorts") && $("#cfgIncludeShorts").checked);
+    r.require_hardsub_group = Boolean($("#cfgReqHardsub") && $("#cfgReqHardsub").checked);
+    r.mark_danmaku = Boolean($("#cfgMarkDanmaku") && $("#cfgMarkDanmaku").checked);
+    r.own_bili_author = (($("#cfgOwnBili") && $("#cfgOwnBili").value) || "").trim();
+    const presetFont = ($("#cfgFontPreset") && $("#cfgFontPreset").value) || "";
+    state.config.subtitles.font_name = (presetFont === "__custom__" ? (($("#cfgFontName") && $("#cfgFontName").value.trim()) || "") : presetFont) || "Noto Sans SC Black";
+    state.config.subtitles.mv1 = Number(($("#cfgMv1") && $("#cfgMv1").value) || 165);
+    state.config.subtitles.mv2 = Number(($("#cfgMv2") && $("#cfgMv2").value) || 315);
+    state.config.subtitles.mv_big = Number(($("#cfgMvBig") && $("#cfgMvBig").value) || 230);
+    state.config.delivery.bio_template = ($("#cfgBioTpl") && $("#cfgBioTpl").value) || "";
+    state.config.glossary = (state.config.glossary || []).filter((g) => String(g.ja || "").trim() || String(g.zh || "").trim());
+    if ($("#wbMv1")) $("#wbMv1").value = state.config.subtitles.mv1;
+    if ($("#wbMv2")) $("#wbMv2").value = state.config.subtitles.mv2;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Theme & pages
+  // ---------------------------------------------------------------------------
+  function applyTheme(theme) {
+    const t = theme || "gold";
+    if (t === "gold") document.body.removeAttribute("data-theme");
+    else document.body.setAttribute("data-theme", t);
+    try { localStorage.setItem("vcs_theme", t); } catch (_) {}
+    $$(".t-dot").forEach((d) => d.classList.toggle("active", d.dataset.theme === t));
+  }
+
+  function applyMode(m) {
+    const mode = m === "light" ? "light" : "dark";
+    if (mode === "light") document.body.setAttribute("data-mode", "light");
+    else document.body.removeAttribute("data-mode");
+    try { localStorage.setItem("vcs_mode", mode); } catch (_) {}
+    if ($("#btnToggleMode")) $("#btnToggleMode").textContent = mode === "light" ? "☀️ 亮" : "🌙 暗";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Init
+  // ---------------------------------------------------------------------------
+  async function init() {
+    state.config = S.loadConfig ? S.loadConfig() : C.DEFAULT_CONFIG;
+    updateAiConfigLamp();
+    // Ensure catalog + radar dependencies exist
+    loadCatalog();
+    renderScanSettingsPage();
+    renderChannelsPage();
+    renderRulesPage();
+    renderModelsPage();
+    renderCustomToolsPage();
+    renderDelivery({});
+    renderSubsTable();
+    updateUndoClearBtn();
+
+    // Navigation
+    $$(".nav-item").forEach((b) => (b.onclick = () => switchPage(b.dataset.page)));
+    if ($("#btnCloseLog")) $("#btnCloseLog").onclick = () => $("#logBar").classList.add("hidden");
+
+    // Theme switcher
+    $$(".t-dot").forEach((d) => (d.onclick = () => applyTheme(d.dataset.theme)));
+    applyTheme((S.lsGet && S.lsGet("vcs_theme", "gold")) || "gold");
+    if ($("#btnToggleMode")) $("#btnToggleMode").onclick = () => applyMode(((S.lsGet && S.lsGet("vcs_mode", "dark")) === "light") ? "dark" : "light");
+    applyMode((S.lsGet && S.lsGet("vcs_mode", "dark")) || "dark");
+
+    // Entry notice
+    const NOTICE_KEY = "vcs_hide_notice_v1";
+    const openNotice = () => {
+      if ($("#chkHideNotice")) $("#chkHideNotice").checked = (S.lsGet ? S.lsGet(NOTICE_KEY, "0") : "0") === "1";
+      if ($("#noticeModal")) $("#noticeModal").classList.remove("hidden");
+    };
+    if ($("#btnOpenNotice")) $("#btnOpenNotice").onclick = openNotice;
+    if ($("#btnCloseNotice")) $("#btnCloseNotice").onclick = () => {
+      if (S.lsSet) S.lsSet(NOTICE_KEY, ($("#chkHideNotice") && $("#chkHideNotice").checked) ? "1" : "0");
+      $("#noticeModal").classList.add("hidden");
+    };
+    if ($("#btnNoticeGoModels")) $("#btnNoticeGoModels").onclick = () => {
+      if (S.lsSet) S.lsSet(NOTICE_KEY, ($("#chkHideNotice") && $("#chkHideNotice").checked) ? "1" : "0");
+      $("#noticeModal").classList.add("hidden");
+      switchPage("models");
+    };
+    // Sponsor & local workflow help modal
+    const AFDIAN_URL = "https://afdian.com/a/E1monk";
+    const openSponsor = (revealHelp) => {
+      const modal = $("#sponsorModal");
+      if (!modal) return;
+      modal.classList.remove("hidden");
+      if (revealHelp) {
+        const detail = $("#sponsorHelpDetail");
+        if (detail) detail.classList.remove("hidden");
+        const btn = $("#btnSponsorHelp");
+        if (btn) btn.classList.add("active");
+        try { detail && detail.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+      }
+    };
+    const closeSponsor = () => {
+      const modal = $("#sponsorModal");
+      if (modal) modal.classList.add("hidden");
+    };
+    if ($("#btnOpenSponsor")) $("#btnOpenSponsor").onclick = () => openSponsor(false);
+    if ($("#btnOpenSponsorTop")) $("#btnOpenSponsorTop").onclick = () => openSponsor(false);
+    if ($("#btnCloseSponsor")) $("#btnCloseSponsor").onclick = closeSponsor;
+    if ($("#sponsorModal")) {
+      $("#sponsorModal").addEventListener("click", (e) => {
+        if (e.target && e.target.id === "sponsorModal") closeSponsor();
+      });
+    }
+    if ($("#btnSponsorHelp")) {
+      $("#btnSponsorHelp").onclick = () => {
+        const detail = $("#sponsorHelpDetail");
+        if (!detail) return;
+        detail.classList.remove("hidden");
+        try { detail.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+        showLog("🛠️ 作者帮配置 / 代烤服务", `请直接前往作者爱发电主页：${AFDIAN_URL}`);
+      };
+    }
+
+    // Health check for proxy badge
+    try {
+      const h = await P.health();
+      state.health = h || {};
+      const badge = $("#proxyStatusBadge");
+      if (badge) {
+        badge.textContent = `🌐 代理就绪 · ≤${h.max_duration_sec || MAX_DURATION_SEC}s 硬锁`;
+        badge.classList.add("ok");
+      }
+    } catch (e) {
+      const badge = $("#proxyStatusBadge");
+      if (badge) badge.textContent = "⚠️ 代理未连接（可填自定义 Worker）";
+    }
+
+    await loadProjects();
+    await loadRadar();
+
+    // Startup guidance: force AI config page + yellow lamp + fade-out toast when AI not configured.
+    const aiReady = isAiConfigured(state.config);
+    updateAiConfigLamp();
+    if (!aiReady) {
+      switchPage("models");
+      if ($("#noticeModal")) $("#noticeModal").classList.add("hidden");
+      showToast("⚠️ 您还没填写配置 API Key", "请先在此完成 AI 接口配置（或接入网关），再开始提取/翻译字幕", { duration: 4200 });
+    } else {
+      if ((S.lsGet ? S.lsGet(NOTICE_KEY, "0") : "0") !== "1") openNotice();
+      try {
+        const lastPage = S.lsGet ? S.lsGet("vcs_last_page", "") : "";
+        if (lastPage && $(`#page-${lastPage}`)) switchPage(lastPage);
+      } catch (_) {}
+    }
+
+    // Radar events
+    if ($("#fltNoHit")) $("#fltNoHit").onchange = renderRadar;
+    if ($("#btnRunRadar")) $("#btnRunRadar").onclick = async () => {
+      const btn = $("#btnRunRadar");
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = "⏳ 正在刷新...";
+      try { await runRadarScan(); } catch (e) { showLog("❌ 刷新雷达失败", e.message || String(e)); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    };
+
+    // Workbench: mode switcher
+    const syncAutoFontAvailability = () => {
+      const el = $("#wbAutoFont");
+      if (!el) return;
+      const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
+      const isVision = mode === "vision_api";
+      el.disabled = !isVision;
+      const chip = el.closest(".chip");
+      if (chip) {
+        chip.style.opacity = isVision ? "1" : "0.45";
+        chip.title = isVision ? "" : "非纯 AI 模式统一主字体，多人场景请用配色区分";
+      }
+      el.title = isVision ? "" : "非纯 AI 模式统一主字体，多人场景请用配色区分";
+    };
+    const syncModeUi = () => {
+      const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
+      $$(".sb-mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+      if ($("#scanModeSelect")) $("#scanModeSelect").style.display = mode === "audio_asr" ? "none" : "";
+      if ($("#wbRoiPreset")) $("#wbRoiPreset").style.display = mode === "audio_asr" ? "none" : "";
+      if ($("#wbScanFps")) $("#wbScanFps").style.display = mode === "audio_asr" ? "none" : "";
+      if ($("#btnWbOpenScanSettings")) $("#btnWbOpenScanSettings").style.display = mode === "audio_asr" ? "none" : "";
+      try { localStorage.setItem("vcs_global_mode", mode); } catch (_) {}
+      if (state.currentMeta) state.currentMeta.ocr_mode = mode;
+      syncAutoFontAvailability();
+    };
+    state.syncModeUi = syncModeUi;
+    if ($("#ocrModeSelect")) $("#ocrModeSelect").onchange = syncModeUi;
+    $$(".sb-mode-btn").forEach((btn) => {
+      btn.onclick = () => {
+        if ($("#ocrModeSelect")) $("#ocrModeSelect").value = btn.dataset.mode;
+        syncModeUi();
+        showLog("⚡ 已切换识字模式", `当前模式：${btn.textContent.trim()}`);
+      };
+    });
+    const savedMode = (S.lsGet && S.lsGet("vcs_global_mode", "vision_api")) || "vision_api";
+    if ($("#ocrModeSelect") && ["vision_api", "audio_asr", "scan_only"].includes(savedMode)) $("#ocrModeSelect").value = savedMode;
+    syncModeUi();
+
+    // Workbench: tuner
+    const subCfg = state.config.subtitles || {};
+    if ($("#wbMv1")) $("#wbMv1").value = subCfg.mv1 === undefined ? 165 : subCfg.mv1;
+    if ($("#wbMv2")) $("#wbMv2").value = subCfg.mv2 === undefined ? 315 : subCfg.mv2;
+    if ($("#wbFontScale") && subCfg.font_scale) $("#wbFontScale").value = String(subCfg.font_scale);
+    if ($("#wbAutoFont")) $("#wbAutoFont").checked = subCfg.auto_match_font !== false;
+    const onTunerChange = () => {
+      state.config.subtitles.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || 165);
+      state.config.subtitles.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || 315);
+      state.config.subtitles.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || 1);
+      updateLiveOverlay();
+      scheduleAutoSaveConfig("💾 字幕样式/高度已自动保存");
+    };
+    if ($("#wbMv1")) $("#wbMv1").oninput = onTunerChange;
+    if ($("#wbMv2")) $("#wbMv2").oninput = onTunerChange;
+    if ($("#wbFontScale")) $("#wbFontScale").onchange = onTunerChange;
+    if ($("#wbSubBg")) $("#wbSubBg").onchange = updateLiveOverlay;
+    const onAutoToggle = () => {
+      state.config.subtitles = state.config.subtitles || {};
+      state.config.subtitles.auto_follow_pos = false;
+      state.config.subtitles.auto_match_font = Boolean($("#wbAutoFont") && $("#wbAutoFont").checked);
+      updateLiveOverlay();
+      scheduleAutoSaveConfig("💾 字幕字体设置已自动保存");
+    };
+    if ($("#wbAutoFont")) $("#wbAutoFont").onchange = onAutoToggle;
+
+    // Workbench: drag-to-position & double-click reset
+    const ovEl = $("#liveSubtitleOverlay");
+    if (ovEl) {
+      let lastDownTs = 0, lastDownId = null, lastResetTs = 0;
+      const activeSubAt = (t) => state.currentSubs.find((s) => t >= Number(s.start) && t <= Number(s.end) && String(s.zh || "").trim());
+      const lineSub = (target, t) => {
+        const line = target && target.closest ? target.closest(".sub-overlay-line") : null;
+        if (line && line.dataset.id) {
+          const byId = state.currentSubs.find((s) => String(s.id) === line.dataset.id && t >= Number(s.start) && t <= Number(s.end) && String(s.zh || "").trim());
+          if (byId) return { sub: byId, el: line };
+        }
+        return { sub: activeSubAt(t), el: null };
+      };
+      ovEl.addEventListener("pointerdown", (e) => {
+        if (!ovEl.textContent.trim()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const t = ($("#videoPlayer") && $("#videoPlayer").currentTime) || 0;
+        const hit = lineSub(e.target, t);
+        const active = hit.sub;
+        if (!active) return;
+        const dragEl = hit.el || ovEl;
+        const nowTs = Date.now();
+        if (nowTs - lastDownTs < 380 && lastDownId === active.id) {
+          lastDownTs = 0; lastDownId = null; lastResetTs = nowTs;
+          delete active.custom_pos;
+          updateLiveOverlay();
+          scheduleAutoSaveSubs();
+          showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复默认底部`);
+          return;
+        }
+        lastDownTs = nowTs; lastDownId = active.id;
+        const sc = state.config.subtitles || {};
+        const hasCustomPos = Array.isArray(active.custom_pos) && active.custom_pos.length === 2;
+        const freeDrag = true;
+        const stageEl = $("#videoStage");
+        const stageH = (stageEl && stageEl.clientHeight) || 360;
+        const stageW = (stageEl && stageEl.clientWidth) || 640;
+        const scale = stageH / 1080, scaleX = stageW / 1920;
+        const startX = e.clientX, startY = e.clientY;
+        dragEl.classList.add("dragging");
+        try { dragEl.setPointerCapture(e.pointerId); } catch (_) { try { ovEl.setPointerCapture(e.pointerId); } catch (_) {} }
+        const st = String((active && active.style) || "WHITE_1L").toUpperCase();
+        const is2L = st.endsWith("_2L");
+        const isBig = st.endsWith("_BIG");
+        const startMv = Number((is2L ? $("#wbMv2").value : $("#wbMv1").value) || (is2L ? 315 : 165));
+        const effMv = isBig ? (Number(sc.mv_big) || 230) : startMv;
+        let startCx = 960, startCy = 800;
+        if (freeDrag) {
+          if (hasCustomPos) { startCx = Number(active.custom_pos[0]); startCy = Number(active.custom_pos[1]); }
+          else {
+            startCx = 960; startCy = 1080 - effMv;
+          }
+        }
+        const onMove = (ev) => {
+          if (freeDrag) {
+            const dx = (ev.clientX - startX) / Math.max(0.001, scaleX);
+            const dy = (ev.clientY - startY) / Math.max(0.001, scale);
+            active.custom_pos = [Math.round(Math.max(120, Math.min(1800, startCx + dx))), Math.round(Math.max(60, Math.min(1020, startCy + dy)))];
+            updateLiveOverlay();
+            return;
+          }
+          const nextMv = Math.max(20, Math.min(920, Math.round(startMv + (startY - ev.clientY) / scale)));
+          if (is2L) { if ($("#wbMv2")) $("#wbMv2").value = nextMv; state.config.subtitles.mv2 = nextMv; }
+          else { if ($("#wbMv1")) $("#wbMv1").value = nextMv; state.config.subtitles.mv1 = nextMv; }
+          dragEl.style.bottom = `${Math.round(nextMv * scale)}px`;
+        };
+        const onUp = () => {
+          dragEl.classList.remove("dragging");
+          ovEl.removeEventListener("pointermove", onMove);
+          ovEl.removeEventListener("pointerup", onUp);
+          if (freeDrag) {
+            scheduleAutoSaveSubs();
+            scheduleAutoSaveConfig("💾 单行字幕位置已自动保存");
+          } else {
+            scheduleAutoSaveConfig("💾 字幕位置已自动保存");
+          }
+        };
+        ovEl.addEventListener("pointermove", onMove);
+        ovEl.addEventListener("pointerup", onUp);
+      });
+      ovEl.addEventListener("dblclick", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (Date.now() - lastResetTs < 600) return;
+        const t = ($("#videoPlayer") && $("#videoPlayer").currentTime) || 0;
+        const active = lineSub(e.target, t).sub;
+        if (!active) return;
+        delete active.custom_pos;
+        updateLiveOverlay();
+        scheduleAutoSaveSubs();
+        showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复默认底部`);
+      });
+    }
+
+    // Workbench: scan settings panel toggle & controls
+    if ($("#btnWbOpenScanSettings")) $("#btnWbOpenScanSettings").onclick = () => {
+      const panel = $("#wbScanSettingsPanel");
+      if (panel) panel.classList.toggle("pw-hidden");
+    };
+    if ($("#wbRoiPreset")) $("#wbRoiPreset").onchange = () => {
+      const val = $("#wbRoiPreset").value || "wide_bottom";
+      state.config.scan = state.config.scan || {};
+      state.config.scan.roi_preset = val;
+      if (ROI_PRESETS[val]) {
+        state.hcRois = [[...ROI_PRESETS[val]]];
+        state.hcActiveZone = 0;
+        state.config.scan.roi = [...ROI_PRESETS[val]];
+        state.config.scan.rois = [[...ROI_PRESETS[val]]];
+      }
+      if ($("#hcRoiPreset")) $("#hcRoiPreset").value = val;
+      renderRoiCanvas();
+      scheduleAutoSaveConfig("💾 已切换并保存扫描区域");
+    };
+    if ($("#wbScanFps")) $("#wbScanFps").onchange = () => {
+      state.config.scan = state.config.scan || {};
+      state.config.scan.scan_fps = Math.max(1, Math.min(10, Number($("#wbScanFps").value || 2)));
+      updateWbScanUi();
+      scheduleAutoSaveConfig("💾 已切换并保存抽帧帧率");
+    };
+    const syncFpsVal = (val) => {
+      const n = Math.max(1, Math.min(10, Number(val || 2)));
+      if ($("#hcScanFps")) $("#hcScanFps").value = n;
+      if ($("#hcScanFpsRange")) $("#hcScanFpsRange").value = n;
+      if ($("#wbScanFps")) $("#wbScanFps").value = String(n);
+    };
+    if ($("#hcScanFpsRange")) $("#hcScanFpsRange").oninput = () => syncFpsVal($("#hcScanFpsRange").value);
+    if ($("#hcScanFps")) $("#hcScanFps").oninput = () => syncFpsVal($("#hcScanFps").value);
+    $$(".hc-fps-btn").forEach((b) => { b.onclick = () => { syncFpsVal(b.dataset.fps); syncScanConfigFromDom(true); }; });
+    if ($("#hcRoiPreset")) $("#hcRoiPreset").onchange = () => {
+      const p = $("#hcRoiPreset").value;
+      if (ROI_PRESETS[p]) { state.hcRois = [[...ROI_PRESETS[p]]]; state.hcActiveZone = 0; }
+      renderRoiCanvas();
+    };
+    ["#hcRoiX0", "#hcRoiX1", "#hcRoiY0", "#hcRoiY1"].forEach((sel) => {
+      const el = $(sel);
+      if (!el) return;
+      el.oninput = () => {
+        if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+        state.hcRois[state.hcActiveZone] = clampRoiBoxLocal([
+          Number($("#hcRoiX0") && $("#hcRoiX0").value || 0),
+          Number($("#hcRoiX1") && $("#hcRoiX1").value || 1920),
+          Number($("#hcRoiY0") && $("#hcRoiY0").value || 0),
+          Number($("#hcRoiY1") && $("#hcRoiY1").value || 1080),
+        ]);
+        renderRoiCanvas();
+      };
+    });
+    if ($("#btnAddRoiZone")) $("#btnAddRoiZone").onclick = () => {
+      if (state.hcRois.length >= 6) { alertModal("最多支持同时添加 6 个扫描区"); return; }
+      const first = state.hcRois[0] || ROI_PRESETS.wide_bottom;
+      const newBox = first[2] > 450 ? [160, 1760, 80, 320] : [320, 1600, 360, 620];
+      state.hcRois.push(newBox);
+      state.hcActiveZone = state.hcRois.length - 1;
+      if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+      renderRoiCanvas();
+    };
+    if ($("#btnDelRoiZone")) $("#btnDelRoiZone").onclick = () => {
+      if (state.hcRois.length <= 1) return;
+      state.hcRois.splice(state.hcActiveZone, 1);
+      state.hcActiveZone = Math.max(0, Math.min(state.hcRois.length - 1, state.hcActiveZone));
+      if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+      renderRoiCanvas();
+    };
+    if ($("#btnSaveCustomRoi")) $("#btnSaveCustomRoi").onclick = async () => {
+      const name = (($("#hcCustomRoiName") && $("#hcCustomRoiName").value) || "").trim();
+      if (!name) { alertModal("请先输入自定义扫描区预设名称"); return; }
+      const rois = state.hcRois.map((r) => clampRoiBoxLocal(r));
+      state.config.scan = state.config.scan || {};
+      state.config.scan.custom_roi_presets = state.config.scan.custom_roi_presets || [];
+      const np = { id: `roi_${Date.now()}`, name, roi: [...rois[0]], rois };
+      state.config.scan.custom_roi_presets.push(np);
+      state.config.scan.roi_preset = np.id;
+      state.config.scan.roi = [...rois[0]];
+      state.config.scan.rois = rois.map((r) => [...r]);
+      if ($("#hcCustomRoiName")) $("#hcCustomRoiName").value = "";
+      if ($("#hcRoiPreset")) $("#hcRoiPreset").value = "custom";
+      renderCustomRoiPresets();
+      renderRoiCanvas();
+      await persistConfig("💾 已保存自定义扫描区预设");
+    };
+    const scanPanel = $("#wbScanSettingsPanel");
+    if (scanPanel) {
+      scanPanel.addEventListener("change", (ev) => {
+        if (ev.target && ev.target.id === "hcCustomRoiName") return;
+        syncScanConfigFromDom(true);
+      });
+    }
+
+    // Workbench: video file picker & drag/drop with 11-min hard lock
+    const stage = $("#videoStage");
+    if ($("#btnPickLocalFile")) $("#btnPickLocalFile").onclick = () => { if ($("#filePickerInput")) $("#filePickerInput").click(); };
+    if ($("#filePickerInput")) $("#filePickerInput").onchange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) importLocalVideoFile(f);
+      e.target.value = "";
+    };
+    if (stage) {
+      ["dragenter", "dragover"].forEach((ev) => stage.addEventListener(ev, (e) => {
+        e.preventDefault(); stage.classList.add("drag-over");
+        if ($("#dropHint")) $("#dropHint").classList.remove("hidden");
+      }));
+      ["dragleave", "drop"].forEach((ev) => stage.addEventListener(ev, (e) => {
+        e.preventDefault(); stage.classList.remove("drag-over");
+        if ($("#dropHint")) $("#dropHint").classList.add("hidden");
+      }));
+      stage.addEventListener("drop", (e) => {
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) importLocalVideoFile(f);
+      });
+    }
+    if ($("#videoPlayer")) {
+      $("#videoPlayer").addEventListener("timeupdate", updateLiveOverlay);
+    }
+
+    // Workbench: job controls
+    if ($("#btnWbPause")) $("#btnWbPause").onclick = () => {
+      if (!state.control) return;
+      if (state.control.isPaused()) state.control.resume(); else state.control.pause();
+      if (state.activeJob) { state.activeJob.status = state.control.isPaused() ? "paused" : "running"; renderJobUi(state.activeJob, state.activeJob.title || "任务"); }
+    };
+    if ($("#btnWbCancel")) $("#btnWbCancel").onclick = () => { if (state.control) state.control.cancel(); };
+    if ($("#btnLogPause")) $("#btnLogPause").onclick = () => { if ($("#btnWbPause")) $("#btnWbPause").click(); };
+    if ($("#btnLogCancel")) $("#btnLogCancel").onclick = () => { if ($("#btnWbCancel")) $("#btnWbCancel").click(); };
+    if ($("#btnWbToggleLogs")) $("#btnWbToggleLogs").onclick = () => { if ($("#wbJobLogs")) $("#wbJobLogs").classList.toggle("hidden"); };
+
+    // Workbench: project & pipeline events
+    if ($("#projectSelect")) $("#projectSelect").onchange = (e) => openProject(e.target.value);
+    if ($("#btnScan")) $("#btnScan").onclick = () => doScan();
+    if ($("#btnTranslate")) $("#btnTranslate").onclick = () => doTranslate();
+    if ($("#btnSaveSubs")) $("#btnSaveSubs").onclick = async () => {
+      if (!state.currentPid) return;
+      const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
+      if (state.currentMeta) state.currentMeta.ocr_mode = mode;
+      await S.saveSubs(state.currentPid, state.currentSubs);
+      await S.saveProjectMeta(state.currentMeta || { project_id: state.currentPid });
+      showLog("💾 字幕已保存", `已保存 ${state.currentSubs.length} 条字幕到 IndexedDB`);
+    };
+    if ($("#btnExportAss")) $("#btnExportAss").onclick = exportAss;
+    if ($("#btnExportSrt")) $("#btnExportSrt").onclick = exportSrt;
+    if ($("#btnVisionRecheck")) $("#btnVisionRecheck").onclick = doVisionRecheck;
+    if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").onclick = doVisionRecheck;
+    if ($("#btnWbApplyRecheck")) $("#btnWbApplyRecheck").onclick = applyPendingRecheck;
+    if ($("#btnWbDiscardRecheck")) $("#btnWbDiscardRecheck").onclick = discardPendingRecheck;
+    if ($("#fltWarnOnly")) $("#fltWarnOnly").onchange = renderSubsTable;
+    if ($("#chkAllSubs")) $("#chkAllSubs").onchange = () => {
+      const on = $("#chkAllSubs").checked;
+      state.selectedSubIds.clear();
+      if (on) state.currentSubs.forEach((s) => state.selectedSubIds.add(s.id));
+      renderSubsTable();
+    };
+    if ($("#btnApplySelStyle")) $("#btnApplySelStyle").onclick = () => {
+      if (!state.selectedSubIds.size) { alertModal("请先在右侧勾选要修改样式的字幕行！"); return; }
+      const font = ($("#selFontFamily") && $("#selFontFamily").value.trim()) || "";
+      const size = Number(($("#selFontSize") && $("#selFontSize").value) || 0);
+      const pri = ($("#selPriColor") && $("#selPriColor").value) || "#ffffff";
+      const outC = ($("#selOutColor") && $("#selOutColor").value) || "#141414";
+      for (const s of state.currentSubs) {
+        if (!state.selectedSubIds.has(s.id)) continue;
+        if (font) s.custom_font = font;
+        if (size > 0) s.custom_size = size;
+        s.custom_pri = pri; s.custom_out = outC;
+      }
+      renderSubsTable();
+      updateLiveOverlay();
+      scheduleAutoSaveSubs();
+      showLog("🎨 样式已应用", `已更新 ${state.selectedSubIds.size} 条字幕`);
+    };
+    if ($("#btnResetSelStyle")) $("#btnResetSelStyle").onclick = () => {
+      if (!state.selectedSubIds.size) return;
+      for (const s of state.currentSubs) {
+        if (!state.selectedSubIds.has(s.id)) continue;
+        delete s.custom_font; delete s.custom_size; delete s.custom_pri; delete s.custom_out;
+      }
+      renderSubsTable();
+      updateLiveOverlay();
+      scheduleAutoSaveSubs();
+    };
+    const shiftSelected = (delta) => {
+      if (!state.selectedSubIds.size) { alertModal("请先勾选要对齐时间轴的字幕行"); return; }
+      for (const s of state.currentSubs) {
+        if (!state.selectedSubIds.has(s.id)) continue;
+        s.start = Number(Math.max(0, Number(s.start) + delta).toFixed(2));
+        s.end = Number(Math.max(s.start + 0.2, Number(s.end) + delta).toFixed(2));
+      }
+      renderSubsTable(); updateLiveOverlay(); scheduleAutoSaveSubs();
+    };
+    if ($("#btnShiftMinus")) $("#btnShiftMinus").onclick = () => shiftSelected(-0.2);
+    if ($("#btnShiftPlus")) $("#btnShiftPlus").onclick = () => shiftSelected(0.2);
+    if ($("#btnSnapStart")) $("#btnSnapStart").onclick = () => {
+      if (!state.selectedSubIds.size) { alertModal("请先勾选要对齐起点的字幕行"); return; }
+      const t = Number((($("#videoPlayer") && $("#videoPlayer").currentTime) || 0).toFixed(2));
+      for (const s of state.currentSubs) {
+        if (!state.selectedSubIds.has(s.id)) continue;
+        s.start = t;
+        if (s.end <= s.start) s.end = Number((t + 1.5).toFixed(2));
+      }
+      renderSubsTable(); updateLiveOverlay(); scheduleAutoSaveSubs();
+    };
+    if ($("#btnSnapEnd")) $("#btnSnapEnd").onclick = () => {
+      if (!state.selectedSubIds.size) { alertModal("请先勾选要对齐终点的字幕行"); return; }
+      const t = Number((($("#videoPlayer") && $("#videoPlayer").currentTime) || 0).toFixed(2));
+      for (const s of state.currentSubs) {
+        if (!state.selectedSubIds.has(s.id)) continue;
+        s.end = Math.max(Number(s.start) + 0.2, t);
+      }
+      renderSubsTable(); updateLiveOverlay(); scheduleAutoSaveSubs();
+    };
+    if ($("#btnMergeDupSubs")) $("#btnMergeDupSubs").onclick = async () => {
+      if (!state.currentPid) { alertModal("请先选择项目"); return; }
+      const before = state.currentSubs.length;
+      const merged = Scanner.mergeDuplicateEvents ? Scanner.mergeDuplicateEvents(state.currentSubs) : state.currentSubs;
+      state.currentSubs = merged;
+      await S.saveSubs(state.currentPid, merged);
+      renderSubsTable();
+      updateLiveOverlay();
+      showLog("🔗 已合并重复句", `字幕行数：${before} → ${merged.length} 条`);
+    };
+    if ($("#btnAddSub")) $("#btnAddSub").onclick = () => {
+      const t = Number((($("#videoPlayer") && $("#videoPlayer").currentTime) || 0));
+      const nextId = state.currentSubs.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+      state.currentSubs.push({ id: nextId, start: Number(t.toFixed(2)), end: Number((t + 2).toFixed(2)), style: "WHITE_1L", ja: "", zh: "", warning: "" });
+      renderSubsTable();
+      scheduleAutoSaveSubs();
+    };
+    if ($("#btnClearSubs")) $("#btnClearSubs").onclick = async () => {
+      if (!state.currentSubs.length) { showLog("字幕区已经是空的", ""); return; }
+      const snapshot = JSON.parse(JSON.stringify(state.currentSubs));
+      state.lastClearedSubs = { pid: state.currentPid, subs: snapshot };
+      state.currentSubs = [];
+      state.selectedSubIds.clear();
+      if ($("#chkAllSubs")) $("#chkAllSubs").checked = false;
+      renderSubsTable();
+      updateLiveOverlay();
+      updateUndoClearBtn();
+      if (state.currentPid) await S.saveSubs(state.currentPid, []);
+      showLog("🗑️ 已清空字幕区", `已缓存清空前的 ${snapshot.length} 条字幕，误操作可点「↩️ 撤回清空」恢复`);
+    };
+    if ($("#btnUndoClearSubs")) $("#btnUndoClearSubs").onclick = async () => {
+      if (!state.lastClearedSubs || state.lastClearedSubs.pid !== state.currentPid) return;
+      const restored = JSON.parse(JSON.stringify(state.lastClearedSubs.subs));
+      state.currentSubs = restored;
+      state.lastClearedSubs = null;
+      renderSubsTable();
+      updateLiveOverlay();
+      updateUndoClearBtn();
+      if (state.currentPid) await S.saveSubs(state.currentPid, restored);
+      showLog("↩️ 已撤回清空", `已恢复 ${restored.length} 条字幕`);
+    };
+    if ($("#btnCopyBio")) $("#btnCopyBio").onclick = () => copyText($("#bioOutput") && $("#bioOutput").value);
+    if ($("#btnCopyTags")) $("#btnCopyTags").onclick = () => copyText($("#timelineOutput") && $("#timelineOutput").value);
+
+    // Targets page events
+    if ($("#catalogFilter")) $("#catalogFilter").oninput = renderTargetsPage;
+    $$("#agencyPills button").forEach((b) => {
+      b.onclick = () => {
+        state.agencyFilter = b.dataset.agency || "";
+        $$("#agencyPills button").forEach((x) => x.classList.toggle("active-pill", x === b));
+        renderTargetsPage();
+      };
+    });
+    if ($("#btnSaveTargets")) $("#btnSaveTargets").onclick = () => persistConfig("💾 追踪名单已保存");
+
+    // Channels page events
+    const addChannel = (inputSel, arrKey, label) => {
+      const sel = $(inputSel);
+      const q = sel && sel.value.trim();
+      if (!q) return;
+      state.config.radar[arrKey] = state.config.radar[arrKey] || [];
+      state.config.radar[arrKey].push({ name: q, handle: q.startsWith("@") ? q : "", url: "", avatar: "", subs: "" });
+      sel.value = "";
+      renderChannelsPage();
+      showLog(`✅ 已加入${label}`, q);
+    };
+    if ($("#btnAddFavCh")) $("#btnAddFavCh").onclick = () => addChannel("#favChInput", "favorite_channels", "收藏频道");
+    if ($("#btnAddBlkCh")) $("#btnAddBlkCh").onclick = () => addChannel("#blkChInput", "excluded_channels", "避雷频道");
+    if ($("#btnSaveChannels")) $("#btnSaveChannels").onclick = () => {
+      state.config.radar.excluded_short_max_sec = Number(($("#cfgExclShortSec") && $("#cfgExclShortSec").value) || 180);
+      persistConfig("💾 频道偏好已保存");
+    };
+
+    // Rules page events
+    if ($("#btnAddSpecialRule")) $("#btnAddSpecialRule").onclick = () => {
+      state.config.radar.special_rules = state.config.radar.special_rules || [];
+      state.config.radar.special_rules.push({ id: `topic_${Date.now()}`, name: "新关注话题（如：VCR GTA / 彩虹甲子园）", enabled: true, queries: [], min_views: 20000, max_picks: 3 });
+      renderSpecialRulesList();
+    };
+    if ($("#btnAddGlossaryRow")) $("#btnAddGlossaryRow").onclick = () => {
+      state.config.glossary = state.config.glossary || [];
+      state.config.glossary.push({ ja: "", zh: "" });
+      renderGlossaryList();
+    };
+    if ($("#cfgFontPreset")) $("#cfgFontPreset").onchange = () => {
+      const v = $("#cfgFontPreset").value;
+      const isCustom = v === "__custom__";
+      if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = isCustom ? "block" : "none";
+      if (!isCustom && $("#cfgFontName")) $("#cfgFontName").value = v;
+    };
+    if ($("#cfgMaxDur")) $("#cfgMaxDur").oninput = () => {
+      const el = $("#cfgMaxDur");
+      let v = Number(el.value || MAX_DURATION_SEC);
+      if (v > MAX_DURATION_SEC) {
+        el.value = MAX_DURATION_SEC;
+        showLog("⏱ 时长上限已硬锁回 660 秒", "纯网页轻量版不允许设置超过 660 秒（11 分钟）的切片上限");
+      }
+    };
+    if ($("#btnSaveRules")) $("#btnSaveRules").onclick = () => {
+      collectRulesFromDom();
+      persistConfig("💾 筛选规则与译名表已保存");
+    };
+    ["#page-rules", "#page-channels", "#page-targets"].forEach((pg) => {
+      const el = $(pg);
+      if (!el) return;
+      el.addEventListener("change", () => {
+        if (pg === "#page-channels") state.config.radar.excluded_short_max_sec = Number(($("#cfgExclShortSec") && $("#cfgExclShortSec").value) || 180);
+        if (pg === "#page-rules") collectRulesFromDom();
+        scheduleAutoSaveConfig("💾 设置已自动保存");
+      });
+    });
+
+    // Models & Bili config events
+    const doFetchModels = async (baseUrl, apiKey) => {
+      if (!baseUrl) { alertModal("请先填写接口地址"); return; }
+      const statusEl = $("#modelsStatus");
+      if (statusEl) statusEl.textContent = "正在连接并拉取模型列表...";
+      try {
+        const mode = ($("#cfgProxyMode") && $("#cfgProxyMode").value) || "proxy";
+        const r = await P.fetchModels({ base_url: baseUrl, api_key: apiKey, proxy_mode: mode });
+        state.fetchedGatewayModels = r.models || [];
+        if ($("#fetchedModelsList")) $("#fetchedModelsList").innerHTML = state.fetchedGatewayModels.map((m) => `<option value="${escapeAttr(m)}"></option>`).join("");
+        const defModel = ($("#cfgDefModel") && $("#cfgDefModel").value.trim()) || state.fetchedGatewayModels[0] || "";
+        if ($("#cfgDefModel")) $("#cfgDefModel").value = defModel;
+        state.config.llm.default = { base_url: baseUrl, api_key: apiKey, model: defModel, proxy_mode: mode };
+        const statusTxt = `✅ 连接成功 · 已拉到 ${r.count} 个模型`;
+        if (statusEl) statusEl.textContent = statusTxt;
+        await persistConfig("🔍 自定义 API 已连接并自动保存");
+        renderSlotBoxes();
+        showLog("🔍 已拉取网关模型", `共 ${r.count} 个模型`);
+      } catch (e) {
+        if (statusEl) statusEl.textContent = `❌ ${e.message || e}`;
+        showLog("❌ 连接失败", e.message || String(e));
+      }
+    };
+    if ($("#btnFetchModels")) $("#btnFetchModels").onclick = () => {
+      const baseUrl = normalizeCustomUrl($("#cfgDefUrl") && $("#cfgDefUrl").value);
+      if ($("#cfgDefUrl")) $("#cfgDefUrl").value = baseUrl;
+      doFetchModels(baseUrl, ($("#cfgDefKey") && $("#cfgDefKey").value.trim()) || "");
+    };
+    if ($("#cfgDefUrl")) $("#cfgDefUrl").onblur = () => { const f = normalizeCustomUrl($("#cfgDefUrl").value); if (f) $("#cfgDefUrl").value = f; };
+    const saveModels = async (toastMsg) => {
+      collectModelsConfig();
+      if ($("#cfgBiliCookie")) S.setBiliCookie(S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput($("#cfgBiliCookie").value.trim()) : $("#cfgBiliCookie").value.trim());
+      await persistConfig(toastMsg || "💾 AI 与 B 站配置已保存");
+      renderModelsPage();
+    };
+    if ($("#btnSaveModels")) $("#btnSaveModels").onclick = () => saveModels("💾 AI 与 B 站配置已保存");
+
+    // Bilibili cookie card
+    if ($("#btnToggleBiliCookie")) $("#btnToggleBiliCookie").onclick = () => {
+      const inp = $("#cfgBiliCookie");
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      $("#btnToggleBiliCookie").textContent = show ? "🙈" : "👁";
+      $("#btnToggleBiliCookie").title = show ? "隐藏 Cookie" : "显示 Cookie";
+    };
+    if ($("#btnSaveBiliCookie")) $("#btnSaveBiliCookie").onclick = () => {
+      const raw = ($("#cfgBiliCookie") && $("#cfgBiliCookie").value.trim()) || "";
+      const norm = S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput(raw) : raw;
+      S.setBiliCookie(norm);
+      const st = $("#biliNavStatus");
+      if (st) { st.className = "pw-cookie-status"; st.textContent = norm ? "💾 已保存到本机浏览器 localStorage（点击「🧪 测试 B 站登录态」验证）" : "已清空（将回退基础 buvid3 Cookie）"; }
+      showLog("💾 B 站 Cookie 已保存", "仅保存在当前浏览器 localStorage，不会写入仓库或发送到服务端日志");
+    };
+    if ($("#btnClearBiliCookie")) $("#btnClearBiliCookie").onclick = () => {
+      if ($("#cfgBiliCookie")) $("#cfgBiliCookie").value = "";
+      S.setBiliCookie("");
+      const st = $("#biliNavStatus");
+      if (st) { st.className = "pw-cookie-status"; st.textContent = "已清空 Cookie（查重时回退基础 buvid3 Cookie）"; }
+    };
+    if ($("#btnTestBiliNav")) $("#btnTestBiliNav").onclick = testBiliNav;
+    if ($("#cfgProxyBase")) $("#cfgProxyBase").onchange = () => { S.setProxyBase && S.setProxyBase($("#cfgProxyBase").value.trim()); };
+    if ($("#cfgProxyMode")) $("#cfgProxyMode").onchange = () => {
+      state.config.llm = state.config.llm || {};
+      state.config.llm.default = state.config.llm.default || {};
+      state.config.llm.default.proxy_mode = $("#cfgProxyMode").value;
+    };
+
+    // Custom AI tools events
+    if ($("#ctSlot")) $("#ctSlot").onchange = () => {
+      if ($("#ctCustomApiRow")) $("#ctCustomApiRow").style.display = $("#ctSlot").value === "custom" ? "grid" : "none";
+      syncCurrentCustomTool();
+    };
+    ["#ctName", "#ctApiUrl", "#ctApiKey", "#ctApiModel", "#ctSystemPrompt"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.oninput = syncCurrentCustomTool;
+    });
+    ["#ctEnabled", "#ctPinSidebar"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.onchange = () => { syncCurrentCustomTool(); renderCustomToolsPage(); };
+    });
+    if ($("#btnNewCustomTool")) $("#btnNewCustomTool").onclick = () => {
+      state.config.custom_tools = state.config.custom_tools || [];
+      state.config.custom_tools.push({ id: `tool_${Date.now()}`, name: "新自定义功能", slot: "default", enabled: true, pin_sidebar: false, system_prompt: "" });
+      state.selectedToolIdx = state.config.custom_tools.length - 1;
+      renderCustomToolsPage();
+    };
+    if ($("#btnSaveCustomTools")) $("#btnSaveCustomTools").onclick = () => {
+      syncCurrentCustomTool();
+      renderCustomToolsPage();
+      persistConfig("💾 自定义 AI 工具已保存");
+    };
+    if ($("#btnRunCustomTool")) $("#btnRunCustomTool").onclick = runCustomTool;
+    if ($("#btnCopyCtOut")) $("#btnCopyCtOut").onclick = () => copyText($("#ctOutput") && $("#ctOutput").value);
+
+    // Restore last page only when AI is configured (otherwise stay on models).
+    if (aiReady) {
+      try {
+        const lastPage = S.lsGet ? S.lsGet("vcs_last_page", "") : "";
+        if (lastPage && $(`#page-${lastPage}`)) switchPage(lastPage);
+      } catch (_) {}
+    }
+  }
+
+  // Expose helpers for testing & debugging
+  global.vcsValidateVideoDuration = validateVideoDuration;
+  global.vcsIsDurationAllowed = isDurationAllowed;
+  global.vcsFilterRadarCandidates = (arr, maxSec) => (arr || []).filter((c) => {
+    const d = Number(c && c.duration_sec);
+    return !(isFinite(d) && d > Math.min(MAX_DURATION_SEC, Number(maxSec) || MAX_DURATION_SEC));
+  });
+  global.vcsSanitizeRadarData = sanitizeRadarData;
+  global.vcsAppState = state;
+  global.vcsSwitchPage = switchPage;
+  global.vcsShowToast = showToast;
+  global.vcsIsAiConfigured = isAiConfigured;
+
+  const App = {
+    MAX_DURATION_SEC,
+    isDurationAllowed,
+    validateVideoDuration,
+    sanitizeRadarData,
+    renderRadar,
+    init,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = App;
+  global.VCSApp = App;
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => init().catch((e) => showLog("❌ 初始化失败", e.message || String(e))));
+    } else {
+      init().catch((e) => showLog("❌ 初始化失败", e.message || String(e)));
+    }
+  }
+})(typeof window !== "undefined" ? window : globalThis);

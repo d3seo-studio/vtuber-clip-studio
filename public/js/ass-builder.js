@@ -1,0 +1,391 @@
+/* VTuber Clip Studio Pure-Web · ASS / SRT 字幕生成器
+ * 1:1 移植自 engine/renderer.py：
+ *  - build_ass / buildAssContent
+ *  - rgbHexToAss / secToAss / smartWrapZh（>22 字智能折行）
+ *  - computeAutoPos（仅手拖 custom_pos 才输出 \an2\pos；默认固定底部 MarginV，不再跟随 bbox 上浮）
+ *  - resolveItemFont（仅纯视觉 AI 模式且开启 auto_match_font 时按 heavy|round|serif 覆写）
+ *  - 92px 多轨防重叠错开
+ * 纯原生 JS，无任何构建依赖。
+ */
+(function (global) {
+  "use strict";
+
+  const DEFAULT_PALETTE = {
+    YELLOW: ["#FFE45C", "#141414", 72, 7],
+    WHITE: ["#FFFFFF", "#141414", 72, 7],
+    PINK: ["#EE6496", "#FFFFFF", 74, 7],
+    CYAN: ["#38BEDC", "#FFFFFF", 74, 7],
+    BLUE: ["#3278DC", "#FFFFFF", 74, 7],
+    PURPLE: ["#8C5AD8", "#FFFFFF", 74, 7],
+    GREEN: ["#18C028", "#FFFFFF", 74, 7],
+    ORANGE: ["#F07810", "#FFFFFF", 74, 7],
+    RED: ["#D81818", "#FFFFFF", 76, 7],
+    DARK: ["#525A6E", "#FFFFFF", 74, 7],
+    BLK_WHT: ["#1E1E1E", "#FFFFFF", 76, 7],
+    RED_EMP: ["#D81818", "#FFFFFF", 88, 8],
+    RED_YEL_EMP: ["#D81818", "#FFE020", 86, 8],
+    YEL_RED_EMP: ["#FFC800", "#D81818", 86, 8],
+    YBIG: ["#FFE45C", "#141414", 86, 8],
+    WBIG: ["#FFFFFF", "#141414", 86, 8],
+  };
+
+  function palette() {
+    if (global.VCSCatalog && global.VCSCatalog.BASE_PALETTE) return global.VCSCatalog.BASE_PALETTE;
+    return DEFAULT_PALETTE;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Color & time helpers
+  // ---------------------------------------------------------------------------
+  function rgbHexToAss(hexRgb) {
+    const h = String(hexRgb || "#FFFFFF").replace("#", "").trim();
+    const r = (h.slice(0, 2) || "FF").padEnd(2, "0");
+    const g = (h.slice(2, 4) || "FF").padEnd(2, "0");
+    const b = (h.slice(4, 6) || "FF").padEnd(2, "0");
+    return `&H00${b}${g}${r}`.toUpperCase();
+  }
+
+  function secToAss(t) {
+    let cs = Math.round(Math.max(0, Number(t) || 0) * 100);
+    const h = Math.floor(cs / 360000);
+    cs %= 360000;
+    const m = Math.floor(cs / 6000);
+    cs %= 6000;
+    const s = Math.floor(cs / 100);
+    const c = cs % 100;
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}`;
+  }
+
+  function secToSrt(t) {
+    let ms = Math.round(Math.max(0, Number(t) || 0) * 1000);
+    const h = Math.floor(ms / 3600000);
+    ms %= 3600000;
+    const m = Math.floor(ms / 60000);
+    ms %= 60000;
+    const s = Math.floor(ms / 1000);
+    const r = ms % 1000;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(r).padStart(3, "0")}`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // smartWrapZh: >22 chars auto balanced wrap using \N
+  // ---------------------------------------------------------------------------
+  function smartWrapZh(text, maxChars) {
+    const lim = maxChars === undefined ? 22 : Number(maxChars);
+    if (!text) return text;
+    const str = String(text);
+    if (str.includes("\\N") || str.includes("\n")) return str;
+    const s = str.trim();
+    // Use Array.from so surrogate pairs (emoji) count as single characters.
+    const chars = Array.from(s);
+    if (lim <= 0 || chars.length <= lim) return str;
+    const n = chars.length;
+    const mid = n / 2.0;
+    const breakChars = new Set(["，", "。", "！", "？", "、", "…", "；", "：", ",", ".", "!", "?", ";", ":", " "]);
+    const candidates = [];
+    for (let idx = 0; idx < n; idx++) {
+      const ch = chars[idx];
+      if (!breakChars.has(ch)) continue;
+      const split = ch === " " ? idx : idx + 1;
+      if (split >= 1 && split < n) {
+        const left = chars.slice(0, split).join("").trim();
+        const right = chars.slice(split).join("").trim();
+        if (left && right) candidates.push(split);
+      }
+    }
+    const lo = Math.max(1, n - lim);
+    const hi = Math.min(n - 1, lim);
+    const inRange = candidates.filter((sp) => sp >= lo && sp <= hi);
+    const pool = inRange.length ? inRange : candidates;
+    if (pool.length) {
+      let split = pool[0];
+      let best = Math.abs(pool[0] - mid);
+      for (let i = 1; i < pool.length; i++) {
+        const d = Math.abs(pool[i] - mid);
+        if (d < best) { best = d; split = pool[i]; }
+      }
+      const left = chars.slice(0, split).join("").trim();
+      const right = chars.slice(split).join("").trim();
+      if (left && right) return left + "\\N" + right;
+    }
+    const split = Math.max(1, Math.min(n - 1, Math.trunc(mid)));
+    return chars.slice(0, split).join("").trim() + "\\N" + chars.slice(split).join("").trim();
+  }
+
+  // ---------------------------------------------------------------------------
+  // computeAutoPos: only manually dragged custom_pos produces \an2\pos.
+  // Auto-following the OCR bbox was removed; rows without custom_pos stay at
+  // the default bottom MarginV (mv1 / mv2 / mv_big).
+  // ---------------------------------------------------------------------------
+  function computeAutoPos(item, subCfg) {
+    const it = item || {};
+    const cp = it.custom_pos;
+    if (Array.isArray(cp) && cp.length === 2) {
+      const px = Math.round(Number(cp[0]));
+      const py = Math.round(Number(cp[1]));
+      if (isFinite(px) && isFinite(py)) {
+        return { tag: `\\an2\\pos(${px},${py})`, px, py, an: 2 };
+      }
+    }
+    return { tag: "", px: null, py: null, an: 2 };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mode gate: only pure vision AI mode (ocr_mode === "vision_api") may switch
+  // fonts per row; every other mode uses the single main font.
+  // ---------------------------------------------------------------------------
+  function isVisionMode(ocrMode) {
+    return String(ocrMode === undefined || ocrMode === null ? "" : ocrMode).trim() === "vision_api";
+  }
+
+  // Returns a copy of subCfg with mode-based gating applied.
+  //  - auto_follow_pos is always false (subtitles pinned to bottom MarginV)
+  //  - non-vision ocr_mode forces auto_match_font = false (unified main font)
+  function applyModeGate(subCfg, ocrMode) {
+    const out = Object.assign({}, subCfg || {});
+    out.auto_follow_pos = false;
+    const mode = ocrMode === undefined ? out.ocr_mode : ocrMode;
+    if (mode !== undefined && mode !== null && String(mode).trim() !== "") {
+      out.ocr_mode = String(mode).trim();
+      if (!isVisionMode(mode)) out.auto_match_font = false;
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // resolveItemFont: manual custom_font wins, else auto-match 3 font styles
+  // (only when auto_match_font is on AND ocr_mode is pure vision AI)
+  // ---------------------------------------------------------------------------
+  function resolveItemFont(item, subCfg) {
+    const it = item || {};
+    const cfg = subCfg || {};
+    if (it.custom_font) return String(it.custom_font);
+    if (cfg.ocr_mode !== undefined && cfg.ocr_mode !== null && String(cfg.ocr_mode).trim() !== "" && !isVisionMode(cfg.ocr_mode)) {
+      return "";
+    }
+    if (cfg.auto_match_font !== false) {
+      const fs = String(it.font_style || "").trim().toLowerCase();
+      if (fs === "round") return String(cfg.font_round || "YouYuan");
+      if (fs === "serif") return String(cfg.font_serif || "SimSun");
+      if (fs === "heavy") return String(cfg.font_name || cfg.font_heavy || "Noto Sans SC Black");
+    }
+    return "";
+  }
+
+  // ---------------------------------------------------------------------------
+  // buildAssContent: mirrors engine/renderer.py::build_ass
+  // ---------------------------------------------------------------------------
+  function buildAssContent(subs, subCfg, title) {
+    const cfg = applyModeGate(subCfg || {});
+    const pal = palette();
+    const fontName = cfg.font_name || "Noto Sans SC Black";
+    const fontScale = Number(cfg.font_scale || 1.0) || 1.0;
+    const ml = Math.trunc(Number(cfg.margin_l === undefined ? 80 : cfg.margin_l));
+    const mr = Math.trunc(Number(cfg.margin_r === undefined ? 80 : cfg.margin_r));
+    const mv1 = Math.trunc(Number(cfg.mv1 === undefined ? 165 : cfg.mv1));
+    const mv2 = Math.trunc(Number(cfg.mv2 === undefined ? 315 : cfg.mv2));
+    const mvBig = Math.trunc(Number(cfg.mv_big === undefined ? 230 : cfg.mv_big));
+
+    const lines = [
+      "[Script Info]",
+      `Title: ${title || "VTuber Clip Studio"}`,
+      "ScriptType: v4.00+",
+      "PlayResX: 1920",
+      "PlayResY: 1080",
+      "ScaledBorderAndShadow: yes",
+      "",
+      "[V4+ Styles]",
+      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, " +
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, " +
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+    ];
+    const paletteKeys = Object.keys(pal);
+    for (const name of paletteKeys) {
+      const [pri, outC, sz, ow] = pal[name];
+      const scaledSz = Math.max(24, Math.round(Number(sz) * fontScale));
+      for (const [suffix, mv] of [["1L", mv1], ["2L", mv2], ["BIG", mvBig]]) {
+        lines.push(
+          `Style: ${name}_${suffix},${fontName},${scaledSz},${rgbHexToAss(pri)},&H000000FF,` +
+            `${rgbHexToAss(outC)},&H64000000,-1,0,0,0,100,100,0,0,1,${ow},0,2,${ml},${mr},${mv},1`
+        );
+      }
+    }
+    lines.push("", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text");
+
+    const validStyles = new Set();
+    for (const n of paletteKeys) for (const s of ["1L", "2L", "BIG"]) validStyles.add(`${n}_${s}`);
+
+    const placed = [];
+    const sorted = (subs || []).slice().sort((a, b) => Number(a.start || 0) - Number(b.start || 0));
+    for (const item of sorted) {
+      const zh = String(item.zh || "").trim();
+      if (!zh) continue;
+      let start = Number(item.start || 0);
+      let end = Number(item.end === undefined ? start + 1.0 : item.end);
+      if (end <= start) end = start + 0.5;
+
+      let style = String(item.style || "WHITE_1L").trim().toUpperCase();
+      if (!validStyles.has(style)) {
+        const base = style.split("_")[0];
+        const nLines = Math.trunc(Number(item.lines || 1));
+        const cand = `${base}_${nLines >= 2 ? "2L" : "1L"}`;
+        style = validStyles.has(cand) ? cand : (nLines >= 2 ? "WHITE_2L" : "WHITE_1L");
+      }
+
+      let mvOverride = Math.trunc(Number(item.margin_v || 0));
+      const overrides = [];
+      const autoFont = resolveItemFont(item, cfg);
+      if (autoFont) overrides.push(`\\fn${autoFont}`);
+      if (item.custom_size) overrides.push(`\\fs${Math.trunc(Number(item.custom_size))}`);
+      if (item.custom_pri) overrides.push(`\\c${rgbHexToAss(item.custom_pri)}`);
+      if (item.custom_out) overrides.push(`\\3c${rgbHexToAss(item.custom_out)}`);
+
+      const pos = computeAutoPos(item, cfg);
+      let posTag = pos.tag;
+      let styleMv;
+      if (style.endsWith("_2L")) styleMv = mv2;
+      else if (style.endsWith("_BIG")) styleMv = mvBig;
+      else styleMv = mv1;
+
+      let cx, curPy, usingPos;
+      let hasCustomPos = false;
+      if (pos.px !== null && pos.py !== null) {
+        cx = pos.px;
+        curPy = pos.py;
+        usingPos = true;
+        hasCustomPos = true;
+      } else {
+        cx = 960;
+        const effMv = mvOverride > 0 ? mvOverride : styleMv;
+        curPy = Math.trunc(1080 - effMv);
+        usingPos = false;
+      }
+
+      const collides = (testPy) => {
+        for (const p of placed) {
+          if (start < p.end && end > p.start && Math.abs(cx - p.cx) < 420 && Math.abs(testPy - p.py) < 92) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      if (collides(curPy)) {
+        let moved = false;
+        let candPy = curPy - 92;
+        while (candPy >= 80) {
+          if (!collides(candPy)) { curPy = Math.trunc(candPy); moved = true; break; }
+          candPy -= 92;
+        }
+        if (!moved) {
+          candPy = curPy + 92;
+          while (candPy <= 990) {
+            if (!collides(candPy)) { curPy = Math.trunc(candPy); moved = true; break; }
+            candPy += 92;
+          }
+        }
+        if (!moved) curPy = Math.trunc(Math.max(80, Math.min(990, curPy - 92)));
+        if (usingPos && posTag) {
+          posTag = posTag.replace(/\\pos\(\s*-?\d+\s*,\s*-?\d+\s*\)/, () => `\\pos(${cx},${curPy})`);
+        } else {
+          usingPos = true;
+          posTag = `\\an2\\pos(${cx},${curPy})`;
+        }
+      }
+
+      if (hasCustomPos && posTag) {
+        // Manually dragged rows keep their exact \an2\pos coordinates.
+        overrides.push(posTag);
+        mvOverride = 0;
+      } else {
+        const origMv = mvOverride > 0 ? mvOverride : styleMv;
+        if (curPy !== Math.trunc(1080 - origMv)) {
+          // Bottom rows staggered upward by the 92px anti-overlap rule keep
+          // bottom alignment and just increase MarginV instead of emitting \pos.
+          mvOverride = Math.max(0, Math.trunc(1080 - curPy));
+        }
+      }
+      placed.push({ start, end, cx, py: curPy });
+
+      const prefix = overrides.length ? `{${overrides.join("")}}` : "";
+      const wrapped = smartWrapZh(zh).replace(/\r\n/g, "\\N").replace(/\n/g, "\\N");
+      const zhClean = prefix + wrapped;
+      lines.push(`Dialogue: 0,${secToAss(start)},${secToAss(end)},${style},,0,0,${mvOverride},,${zhClean}`);
+    }
+
+    return lines.join("\n") + "\n";
+  }
+
+  // ---------------------------------------------------------------------------
+  // SRT export
+  // ---------------------------------------------------------------------------
+  function buildSrtContent(subs) {
+    const sorted = (subs || []).slice().sort((a, b) => Number(a.start || 0) - Number(b.start || 0));
+    const out = [];
+    let idx = 0;
+    for (const item of sorted) {
+      const zh = String(item.zh || "").trim();
+      if (!zh) continue;
+      idx += 1;
+      const start = Number(item.start || 0);
+      let end = Number(item.end === undefined ? start + 1.0 : item.end);
+      if (end <= start) end = start + 0.5;
+      const text = zh.replace(/\\N/g, "\r\n");
+      out.push(`${idx}\r\n${secToSrt(start)} --> ${secToSrt(end)}\r\n${text}\r\n`);
+    }
+    return out.join("\r\n");
+  }
+
+  // Compute effective preview layout for a list of active subs (same 92px stagger).
+  function layoutActiveSubs(activeSubs, subCfg) {
+    const cfg = applyModeGate(subCfg || {});
+    const mv1 = cfg.mv1 === undefined ? 165 : Number(cfg.mv1);
+    const mv2 = cfg.mv2 === undefined ? 315 : Number(cfg.mv2);
+    const mvBig = cfg.mv_big === undefined ? 230 : Number(cfg.mv_big);
+    const placed = [];
+    const out = [];
+    for (const active of activeSubs || []) {
+      const st = String(active.style || "WHITE_1L").toUpperCase();
+      const pos = computeAutoPos(active, cfg);
+      let posMode = "";
+      let cx = 960, cy, an = 2;
+      if (pos.px !== null && pos.py !== null) {
+        cx = pos.px; cy = pos.py; an = pos.an;
+        posMode = "custom";
+      } else {
+        const mv = st.endsWith("_2L") ? mv2 : st.endsWith("_BIG") ? mvBig : mv1;
+        cy = Math.trunc(1080 - mv);
+      }
+      const collides = (testPy) => placed.some((p) => Math.abs(cx - p.cx) < 420 && Math.abs(testPy - p.py) < 92);
+      if (collides(cy)) {
+        let moved = false;
+        let cand = cy - 92;
+        while (cand >= 80) { if (!collides(cand)) { cy = cand; moved = true; break; } cand -= 92; }
+        if (!moved) { cand = cy + 92; while (cand <= 990) { if (!collides(cand)) { cy = cand; moved = true; break; } cand += 92; } }
+        if (!moved) cy = Math.max(80, Math.min(990, cy - 92));
+        if (!posMode) { posMode = "auto"; an = 2; cx = 960; }
+      }
+      placed.push({ cx, py: cy });
+      out.push({ sub: active, cx, py: cy, an, posMode, font: resolveItemFont(active, cfg) });
+    }
+    return out;
+  }
+
+  const AssBuilder = {
+    DEFAULT_PALETTE,
+    rgbHexToAss,
+    secToAss,
+    secToSrt,
+    smartWrapZh,
+    computeAutoPos,
+    isVisionMode,
+    applyModeGate,
+    resolveItemFont,
+    buildAssContent,
+    buildSrtContent,
+    layoutActiveSubs,
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = AssBuilder;
+  global.VCSAss = AssBuilder;
+})(typeof window !== "undefined" ? window : globalThis);

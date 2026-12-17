@@ -1,0 +1,28 @@
+name = "vtuber-clip-studio-pure-web"
+main = "worker/index.js"
+compatibility_date = "2026-01-01"
+
+# ============================================================================
+# 部署说明（二选一或同时部署）：
+#
+# 1) Cloudflare Pages（推荐 · 0 元 · 同域 /api/* 开箱即用）
+#    在 Cloudflare Dashboard → Workers & Pages → Pages → 连接到 Git 仓库
+#    - 构建命令：留空（纯原生 HTML/CSS/JS，零构建）
+#    - 构建输出目录：public
+#    - 根目录下的 functions/api/[[path]].js 会自动变成 Pages Functions
+#    本文件同时声明 Pages 的静态输出目录：
+#
+# 2) 独立 Cloudflare Worker（给不想用 Git 连接 Pages 的朋友）
+#    npm i -g wrangler
+#    wrangler deploy
+#    然后在前端「🔌 AI 与 B 站配置 → 自定义代理 Base URL」填 https://<worker>.workers.dev
+#    （前端 public/ 可放任意静态托管，如 GitHub Pages / 局域网 / 本地 local_dev_server.py）
+# ============================================================================
+pages_build_output_dir = "public"
+
+[vars]
+# 设为 "1" 才允许 /api/proxy/ai 访问 http://127.0.0.1 / localhost（默认关闭，防 SSRF）
+ALLOW_LOCAL_AI = "0"
+
+[observability]
+enabled = true

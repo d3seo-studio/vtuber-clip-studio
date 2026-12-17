@@ -820,3 +820,170 @@ body[data-mode="light"] .roi-preview-stage { background: #e8ecf4; }
 }
 body[data-mode="light"] .pw-lock-banner { color: #8a6318; }
 body[data-mode="light"] .pw-cookie-status { background: #f8f9fc; }
+
+/* ============================================================================
+ * 1) 辅助插件 2 步极简引导条 & 自动下载目录（取消小框提示栏）
+ * ========================================================================== */
+.helper-steps-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+@media (max-width: 960px) {
+  .helper-steps-grid { grid-template-columns: 1fr; }
+}
+.helper-step-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+}
+.helper-step-required {
+  border-color: rgba(240, 180, 41, 0.45);
+  background: rgba(240, 180, 41, 0.05);
+}
+.helper-step-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.step-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.2px;
+}
+.step-pill.required {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24);
+  color: #141416;
+}
+.step-pill.optional {
+  background: rgba(76, 201, 240, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(76, 201, 240, 0.35);
+}
+.helper-step-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dl-dir-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+body[data-mode="light"] .helper-step-row {
+  background: #f8f9fc;
+}
+body[data-mode="light"] .helper-step-required {
+  background: #fffbeb;
+  border-color: #eab308;
+}
+body[data-mode="light"] .step-pill.optional {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+/* ============================================================================
+ * 2) 雷达卡片底部紧凑 3 按钮布局
+ * ========================================================================== */
+.clip-actions {
+  display: grid !important;
+  grid-template-columns: 1.15fr 1.15fr 0.72fr;
+  gap: 7px !important;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.clip-actions .btn {
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .clip-actions { grid-template-columns: 1fr; }
+}
+
+/* ============================================================================
+ * 3) 熟肉工作台「🎯 文字扫描区」整块醒目标黄高亮
+ * ========================================================================== */
+.roi-highlight-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 9px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1.5px solid #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.12), 0 2px 10px rgba(250, 204, 21, 0.16);
+}
+.roi-highlight-label {
+  color: #fde047;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  letter-spacing: 0.2px;
+}
+.roi-highlight-select {
+  border-color: rgba(250, 204, 21, 0.55) !important;
+  background: rgba(20, 20, 24, 0.85) !important;
+  color: #fef08a !important;
+  font-weight: 700;
+  padding: 4px 8px !important;
+}
+body[data-mode="light"] .roi-highlight-wrap {
+  background: #fef9c3;
+  border-color: #ca8a04;
+  box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.18);
+}
+body[data-mode="light"] .roi-highlight-label {
+  color: #854d0e;
+}
+body[data-mode="light"] .roi-highlight-select {
+  background: #ffffff !important;
+  color: #713f12 !important;
+  border-color: #eab308 !important;
+}
+
+/* ============================================================================
+ * 4) 一键开烤自动下载弹窗
+ * ========================================================================== */
+.dl-modal-card {
+  max-width: 560px;
+}
+.dl-modal-title {
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+.dl-drop-zone {
+  border: 1.5px dashed var(--border-gold);
+  border-radius: 10px;
+  padding: 16px 12px;
+  text-align: center;
+  background: rgba(240, 180, 41, 0.05);
+  font-size: 12.5px;
+  color: var(--muted);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.dl-drop-zone.dragover {
+  background: rgba(240, 180, 41, 0.14);
+  border-color: #facc15;
+  color: var(--text);
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VTuber Clip Studio Pure-Web · 纯网页 AI 轻量版</title>
+  <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -50,14 +50,14 @@
         <div class="sb-mode-label">⚡ 纯 AI 识字模式</div>
         <div class="sb-mode-grid">
           <button type="button" class="sb-mode-btn active" data-mode="vision_api" title="纯视觉 AI 看图识字（最稳最准，不挑电脑）">全 AI 识字</button>
-          <button type="button" class="sb-mode-btn" data-mode="audio_asr" title="AI 听译：适合无字幕视频，浏览器解码 16kHz WAV 后送听译">AI 听译</button>
+          <button type="button" class="sb-mode-btn" data-mode="audio_asr" title="AI 听译：适合无字幕视频，自动提取人声听写">AI 听译</button>
           <button type="button" class="sb-mode-btn" data-mode="scan_only" title="只抽帧打轴，自己听译/手打字幕">只打轴</button>
         </div>
       </div>
 
       <div class="sb-footer">
-        <a id="btnSidebarLocalPromo" class="pw-local-promo-card gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">
-          <div class="pw-local-promo-title">💻 本地 GPU 完整版 v1.0.1 ↗</div>
+        <a id="btnSidebarLocalPromo" class="pw-local-promo-card gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer">
+          <div class="pw-local-promo-title">💻 本地 GPU 完整版 v1.0.2 ↗</div>
           <div class="pw-local-promo-sub">不限 11 分钟 · 显卡省 80% Token · 一键压成片</div>
         </a>
         <div class="theme-dots" title="切换界面主题色与明暗底色">
@@ -70,7 +70,7 @@
         </div>
         <button id="btnOpenNotice" class="btn-mini" style="width:100%;margin-bottom:6px;padding:6px">📢 使用公告 & 查重说明</button>
         <button id="btnOpenSponsor" class="btn-mini" style="width:100%;margin-bottom:6px;padding:6px;border-color:var(--border-gold);color:var(--gold);font-weight:700">💝 赞助作者 / 求帮配置</button>
-        <div class="gpu-pill" id="proxyStatusBadge">🌐 代理检测中...</div>
+        <div class="gpu-pill" id="proxyStatusBadge">🌐 服务连接中...</div>
       </div>
     </aside>
 
@@ -89,8 +89,8 @@
           </div>
         </div>
         <div class="pw-lock-banner pw-lock-banner-flex">
-          <span>⏱ <strong>11 分钟硬锁</strong>：本轻量版所有雷达候选均强制过滤 <code>duration_sec &gt; 660</code> 的切片，只保留可直接在浏览器里预览与烤字幕的短切片（≤ 11:00）。</span>
-          <a id="btnRadarLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">💻 本地完整版（不限时 / 压成片）→ GitHub ↗</a>
+          <span>⏱ <strong>11 分钟时长限制</strong>：本轻量版只保留 11 分钟（11:00）以内的短切片，方便在浏览器里流畅预览与烤字幕。</span>
+          <a id="btnRadarLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer">💻 本地完整版（不限时 / 压成片）→ GitHub ↗</a>
         </div>
         <div id="radarSections" class="radar-sections"></div>
       </section>
@@ -112,14 +112,14 @@
 
         <div class="pw-lock-banner pw-lock-banner-flex" id="wbDurationLockBanner">
           <span>⏱ <strong>纯网页轻量版锁定 ≤ 11 分钟（660 秒）切片</strong>：超过 11:00 将直接拦截；浏览器内不做整片压制，导出 ASS/SRT 后可手动合成（<strong>绝不包含自动投稿</strong>）。</span>
-          <a id="btnWbLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer">💻 超过 11 分钟？去 GitHub 下本地完整版 ↗</a>
+          <a id="btnWbLocalPromo" class="pw-local-promo-btn gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer">💻 超过 11 分钟？去 GitHub 下本地完整版 ↗</a>
         </div>
 
         <div class="action-bar">
           <div class="mode-group">
             <select id="ocrModeSelect" class="select">
               <option value="vision_api" selected>⚡ 纯视觉 AI 识字（推荐 · 拼图送视觉 AI 识字翻译）</option>
-              <option value="audio_asr">🎧 AI 听译（无字幕视频 · 16kHz WAV 听写）</option>
+              <option value="audio_asr">🎧 AI 听译（无字幕视频 · 自动提取人声听写）</option>
               <option value="scan_only">✍️ 只打轴 / 手打字幕（只切时间轴，边听边写）</option>
             </select>
             <select id="scanModeSelect" class="select" title="仅用于抽帧时间段合并的画面变化阈值预设">
@@ -127,11 +127,14 @@
               <option value="white_outline">画面差分：灵敏（浅色字）</option>
               <option value="dark_outline">画面差分：抗噪（深色字）</option>
             </select>
-            <select id="wbRoiPreset" class="select" title="切换扫描区域预设（自动保存）">
-              <option value="wide_bottom">扫区：底边栏扫</option>
-              <option value="full_frame">扫区：全屏扫</option>
-              <option value="custom">扫区：自定义</option>
-            </select>
+            <div class="roi-highlight-wrap" title="提取字幕前请务必选对原文字幕所在的文字扫描区">
+              <span class="roi-highlight-label">🎯 文字扫描区</span>
+              <select id="wbRoiPreset" class="select roi-highlight-select" title="切换文字扫描区预设（自动保存）">
+                <option value="wide_bottom">底边栏扫（常规底部字幕）</option>
+                <option value="full_frame">全屏扫（花字/多位置）</option>
+                <option value="custom">自定义框选</option>
+              </select>
+            </div>
             <select id="wbScanFps" class="select" title="抽帧帧率 1~10 fps">
               <option value="1">抽帧：1 fps</option>
               <option value="2" selected>抽帧：2 fps（默认）</option>
@@ -140,7 +143,7 @@
               <option value="8">抽帧：8 fps</option>
               <option value="10">抽帧：10 fps</option>
             </select>
-            <button id="btnWbOpenScanSettings" class="btn-mini" title="展开/收起抽帧与扫区高级设置">⚙️ 抽帧/扫区设置</button>
+            <button id="btnWbOpenScanSettings" class="btn-mini" title="展开/收起抽帧与文字扫描区高级设置">⚙️ 抽帧与文字扫描区设置</button>
           </div>
           <div class="btn-group">
             <button id="btnScan" class="btn">① 提取字幕</button>
@@ -154,7 +157,7 @@
         <!-- Advanced scan / ROI settings (collapsible) -->
         <div id="wbScanSettingsPanel" class="surface-card pw-hidden" style="margin-bottom:12px">
           <div class="card-head">
-            <h3>⚙️ 浏览器抽帧与扫区设置（1~10 fps · 最多 6 个 16:9 拖拽矩形）</h3>
+            <h3>⚙️ 抽帧与文字扫描区设置（1~10 帧/秒 · 最多 6 个框选区）</h3>
             <span id="hcRoiZoneSummary" class="muted small">共 1 个扫描区 · 可拖拽移动或拉边角缩放</span>
           </div>
           <div class="rules-grid">
@@ -192,7 +195,7 @@
               </div>
             </div>
             <div>
-              <label class="field-label">扫区预设</label>
+              <label class="field-label" style="color:var(--gold);font-weight:700">🎯 文字扫描区预设</label>
               <select id="hcRoiPreset" class="select full">
                 <option value="wide_bottom">底边栏扫（默认 · 80~1840 × 750~1055，常规底部字幕）</option>
                 <option value="full_frame">全屏扫（40~1880 × 40~1040，满屏花字/多位置字幕）</option>
@@ -249,7 +252,7 @@
 
         <!-- Detected contact sheets -->
         <details id="sheetDetails" class="guide-box pw-hidden" style="margin-bottom:12px">
-          <summary>🖼️ 查看本次抽帧拼图（sheet_XX.jpg，编号对应字幕行）</summary>
+          <summary>🖼️ 查看本次抽帧拼图（编号对应右侧字幕行）</summary>
           <div id="sheetStrip" class="pw-sheet-strip"></div>
         </details>
 
@@ -550,7 +553,7 @@
         <div class="page-header">
           <div>
             <h2>🔌 AI 与 B 站配置</h2>
-            <div class="muted small">顶部配好全局默认 API；下方 6 个环节可单独覆盖；B 站防撞车请装助手脚本，无需填写 Cookie</div>
+            <div class="muted small">顶部填好接口地址和 API Key；下方 6 个环节可按需单独换模型；按下方 2 步装好辅助插件即可开烤</div>
           </div>
           <div class="head-actions">
             <button id="btnSaveModels" class="btn primary">💾 保存配置</button>
@@ -563,7 +566,7 @@
             <span id="modelsStatus" class="muted small">下方 6 个环节默认全部跟随此处；想单独换模型再改下面对应卡片</span>
           </div>
           <div class="gateway-bar">
-            <input id="cfgDefUrl" class="input" style="flex:1.4;min-width:200px" placeholder="接口地址（可简写 deepseek / openrouter / 端口号）" />
+            <input id="cfgDefUrl" class="input" style="flex:1.4;min-width:200px" placeholder="接口地址（如 deepseek / openrouter 或平台提供的地址）" />
             <input id="cfgDefKey" type="password" class="input" style="flex:1;min-width:150px" placeholder="API Key" />
             <input id="cfgDefModel" list="fetchedModelsList" class="input" style="flex:0.8;min-width:130px" placeholder="默认模型" />
             <button id="btnFetchModels" class="btn primary">🔍 连接并拉取模型</button>
@@ -597,45 +600,52 @@
               <div class="guide-col">
                 <div class="guide-h">🧪 第 3 步：测试 B 站与隐私说明</div>
                 <ol>
-                  <li>按下方引导装好 <strong>B站防撞车助手</strong>油猴脚本，再点「🧪 测试 B 站登录态」，自动查重更精准；不用填写任何 Cookie；</li>
-                  <li>你的 API Key <strong>只保存在你自己的浏览器本地</strong>，不上传、不留存记录；B 站登录凭证网页全程看不到。</li>
+                  <li>按下方第 1 步装好 <strong>B站防撞车助手</strong>，再点「🧪 测试 B 站登录态」即可正常自动查重；</li>
+                  <li>你的 API Key <strong>只保存在你自己的浏览器里</strong>，不上传、不留存，放心使用。</li>
                 </ol>
               </div>
             </div>
           </details>
         </div>
 
-        <!-- Bilibili login cookie card -->
+        <!-- Auxiliary Helpers & Auto-Download Directory -->
         <div class="surface-card" id="biliCookieCard" style="margin-bottom:14px;border-color:var(--border-gold)">
           <div class="card-head">
-            <h3>🅱️ B 站防撞车配置（推荐装助手脚本，免填 Cookie）</h3>
-            <span class="pw-badge">无需填写任何 Cookie · 网页看不到你的登录凭证</span>
+            <h3>🛠️ 辅助插件与自动下载设置</h3>
+            <span class="pw-badge">两步搞定 · 隐私安全</span>
           </div>
-          <div class="form-grid-2">
-            <div>
-              <div class="muted small" style="line-height:1.8;margin-bottom:10px">
-                服务器 IP 已被 B 站风控拦截，填 SESSDATA 也连不上，已取消该入口。装好右边油猴助手后，查重走你自己的网络与浏览器登录态；没装时可用卡片上的「🔍 去B站搜同名」手动查重。
+          <div class="helper-steps-grid">
+            <div class="helper-step-row helper-step-required">
+              <div class="helper-step-head">
+                <span class="step-pill required">必装 · 第 1 步</span>
+                <strong>B 站防撞车助手（油猴脚本）</strong>
+                <span class="muted small">用于正常自动查重，避免被 B 站拦截</span>
               </div>
-              <div class="pw-toolbar-row" style="margin-top:8px">
-                <button id="btnTestBiliNav" class="btn primary">🧪 测试 B 站登录态</button>
+              <div class="helper-step-actions">
+                <a class="btn-mini" href="https://www.tampermonkey.net/" target="_blank" rel="noopener noreferrer" style="text-decoration:none">① 先装油猴扩展 ↗</a>
+                <a class="btn primary" href="/bili-helper.user.js" target="_blank" rel="noopener noreferrer" style="text-decoration:none">② 安装防撞车脚本 ↗</a>
+                <button id="btnTestBiliNav" class="btn">🧪 测试 B 站登录态</button>
               </div>
-              <div id="biliNavStatus" class="pw-cookie-status">尚未测试。装好助手脚本后点「🧪 测试 B 站登录态」验证登录昵称/UID。</div>
+              <div id="biliNavStatus" class="pw-cookie-status">装好后刷新本页，点「🧪 测试 B 站登录态」看到你的 B 站昵称即生效。</div>
             </div>
-            <div>
-              <div class="guide-box" style="margin-top:0;border-color:var(--border-gold)">
-                <div class="guide-h" style="color:var(--gold)">⭐ 推荐：装「B站防撞车助手」油猴脚本（免填 Cookie）</div>
-                <ol style="margin:0 0 10px;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
-                  <li>浏览器先装 <a href="https://www.tampermonkey.net/" target="_blank" rel="noopener" style="color:var(--gold)">Tampermonkey（油猴）</a> 扩展；</li>
-                  <li>点 <a href="/bili-helper.user.js" target="_blank" rel="noopener" style="color:var(--gold)">安装 B站防撞车助手脚本</a>，在油猴页面点「安装」；</li>
-                  <li>刷新本页，点左边「🧪 测试 B 站登录态」看到你的昵称即成功。查重走你自己的网络和浏览器登录态，<strong>网页看不到你的 Cookie，也不用再粘 SESSDATA</strong>。没装脚本时，每张卡片上有「🔍 去B站搜同名」可手动查重。</li>
-                </ol>
-                <div class="guide-h" style="color:var(--gold)">⬇️ 本地下载助手（网页点按钮，本机 yt-dlp 自动下载）</div>
-                <ol style="margin:0 0 10px;padding-left:18px;line-height:1.75;font-size:12px;color:#bfc6d6">
-                  <li>先装 yt-dlp：终端运行 <code>pip install -U yt-dlp</code>；</li>
-                  <li>下载 <a href="/download-helper.py" download style="color:var(--gold)">download-helper.py</a> 并双击运行，保持窗口开着；</li>
-                  <li>回雷达卡片点「⬇️ yt-dlp下载」，视频自动下到 <code>下载/VTuberClipStudio</code>。助手只监听本机、只接受 YouTube 链接。</li>
-                </ol>
+
+            <div class="helper-step-row helper-step-optional">
+              <div class="helper-step-head">
+                <span class="step-pill optional">推荐 · 可选</span>
+                <strong>本地下载助手</strong>
+                <span class="muted small">点「✂️ 一键开烤」自动下载并导入工作台；不装也能直接拖入本地视频开烤</span>
               </div>
+              <div class="helper-step-actions">
+                <a class="btn" href="/download-helper.py" download style="text-decoration:none">⬇️ 下载本地助手</a>
+                <button id="btnTestHelper" class="btn-mini">🔌 检测连接状态</button>
+                <span id="dlHelperStatus" class="muted small">未检测（运行助手后即可自动下载导入）</span>
+              </div>
+              <div class="dl-dir-row">
+                <label class="field-label" for="cfgDownloadDir" style="margin:0;white-space:nowrap">📁 自动下载保存目录</label>
+                <input id="cfgDownloadDir" class="input" style="flex:1;min-width:220px" placeholder="留空使用默认下载目录（如 D:\VTuber切片）" />
+                <button id="btnSaveDownloadDir" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)">💾 保存目录</button>
+              </div>
+              <div id="dlDirStatus" class="muted small" style="margin-top:4px">修改后会自动记住，并在下载前自动校验/创建该目录。</div>
             </div>
           </div>
         </div>
@@ -695,11 +705,11 @@
               </label>
             </div>
             <div id="ctCustomApiRow" class="row-3" style="margin-top:8px;display:none">
-              <input id="ctApiUrl" class="input full" placeholder="独立 Base URL" />
+              <input id="ctApiUrl" class="input full" placeholder="独立接口地址" />
               <input id="ctApiKey" type="password" class="input full" placeholder="独立 API Key" />
               <input id="ctApiModel" class="input full" placeholder="独立模型名" />
             </div>
-            <label class="field-label">系统指令（System Prompt — 告诉 AI 这个功能该怎么干）</label>
+            <label class="field-label">系统指令（告诉 AI 这个功能该怎么干）</label>
             <textarea id="ctSystemPrompt" class="textarea" rows="4"></textarea>
             <div class="field-label">
               <span>测试输入内容</span>
@@ -712,6 +722,58 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- One-Click Download & Import Modal -->
+  <div id="downloadModal" class="modal-backdrop hidden">
+    <div class="modal-card dl-modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-size:22px">✂️</span>
+          <div>
+            <h3 style="margin:0;color:var(--gold);font-size:16px">一键开烤 · 自动下载并导入工作台</h3>
+            <div id="dlModalMeta" class="muted small">准备中...</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="dlModalTitle" class="dl-modal-title"></div>
+        <div class="dl-dir-row" style="margin-bottom:12px">
+          <label class="field-label" for="dlModalDir" style="margin:0;white-space:nowrap">📁 保存目录</label>
+          <input id="dlModalDir" class="input" style="flex:1;min-width:180px" placeholder="留空使用默认下载目录" />
+          <button id="btnDlModalSaveDir" type="button" class="btn-mini">保存</button>
+        </div>
+
+        <div id="dlModalProgWrap" class="notice-block">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <strong id="dlModalStatus" style="color:var(--gold)">正在连接本地下载助手...</strong>
+            <span id="dlModalPct" class="job-pct">0%</span>
+          </div>
+          <div class="prog-track"><div id="dlModalFill" class="prog-fill" style="width:0%"></div></div>
+          <div id="dlModalDetail" class="muted small" style="margin-top:6px">下载完成后将自动导入熟肉工作台，无需手动找文件。</div>
+        </div>
+
+        <div id="dlModalOfflineBox" class="notice-block hidden">
+          <div class="notice-title">💡 未检测到本地下载助手（两种方式继续开烤）</div>
+          <div class="helper-step-actions" style="margin:8px 0 10px">
+            <a class="btn primary" href="/download-helper.py" download style="text-decoration:none">⬇️ 获取本地下载助手</a>
+            <button id="btnDlModalRetry" type="button" class="btn">🔄 已运行助手，重新下载</button>
+          </div>
+          <div id="dlModalDropZone" class="dl-drop-zone">
+            <div>或者<strong>不装助手，直接把本地视频拖到这里</strong>继续开烤（≤ 11 分钟）</div>
+            <button id="btnDlModalPickLocal" type="button" class="btn-mini" style="margin-top:8px">📂 选择本地视频文件</button>
+            <input id="dlModalFileInput" type="file" accept="video/*,.mp4,.mkv,.webm,.mov" style="display:none" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted small">下载后自动转入工作台，绝不自动投稿</span>
+        <div class="btn-group">
+          <button id="btnDlModalSkipToWb" type="button" class="btn">先去工作台</button>
+          <button id="btnCloseDlModal" type="button" class="btn primary">关闭</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Sponsor & Local Workflow Help Modal -->
@@ -781,7 +843,7 @@
         </div>
         <div class="notice-block">
           <div class="notice-title">🔍 二、B 站防撞车怎么判？</div>
-          <p>只有确认是同一条切片、或同一场直播的同名内容，才会标为撞车；名字相近但不相干的不会乱标。装好「B站防撞车助手」油猴脚本后查重最准，没装时可点卡片上的「🔍 去B站搜同名」手动确认。</p>
+          <p>只有确认是同一条切片、或同一场直播的同名内容，才会标为撞车；名字相近但不相干的不会乱标。装好「B站防撞车助手」油猴脚本后查重最准，也可点卡片上的「🔍 搜B站同名」直接核对。</p>
         </div>
         <div class="notice-block">
           <div class="notice-title">🚫 三、绝不自动投稿</div>
@@ -791,7 +853,7 @@
       <div class="modal-foot">
         <label class="chip"><input type="checkbox" id="chkHideNotice" /> 下次进入不再自动弹出（可随时在左下角重看）</label>
         <div class="btn-group">
-          <a id="btnNoticeLocalPromo" class="btn gh-release-link" href="https://github.com/OWNER/vtuber-clip-studio-web/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none">💻 去 GitHub 下本地版</a>
+          <a id="btnNoticeLocalPromo" class="btn gh-release-link" href="https://github.com/d3seo-studio/vtuber-clip-studio/releases" target="_blank" rel="noopener noreferrer" style="text-decoration:none">💻 去 GitHub 下本地版</a>
           <button id="btnNoticeGoModels" class="btn">🔌 先去配置 AI 与 B 站</button>
           <button id="btnCloseNotice" class="btn primary">直接进入主页</button>
         </div>
@@ -819,12 +881,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js"></script>
-  <script src="./js/storage.js"></script>
-  <script src="./js/proxy.js?v=20261217g"></script>
-  <script src="./js/ass-builder.js"></script>
-  <script src="./js/scanner-canvas.js"></script>
-  <script src="./js/ai-pipeline.js"></script>
-  <script src="./js/app.js?v=20261217g"></script>
+  <script src="./js/catalog.js?v=20261217h"></script>
+  <script src="./js/storage.js?v=20261217h"></script>
+  <script src="./js/proxy.js?v=20261217h"></script>
+  <script src="./js/ass-builder.js?v=20261217h"></script>
+  <script src="./js/scanner-canvas.js?v=20261217h"></script>
+  <script src="./js/ai-pipeline.js?v=20261217h"></script>
+  <script src="./js/app.js?v=20261217h"></script>
 </body>
 </html>

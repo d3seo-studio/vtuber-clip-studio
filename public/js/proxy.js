@@ -1,9 +1,5 @@
-/* VTuber Clip Studio Pure-Web · 统一代理调用层
- * 所有对 AI 接口、B 站接口、YouTube 雷达的请求都经由这里：
- *  - 同源 /api/*（Cloudflare Pages Functions 或 local_dev_server.py）
- *  - 或自定义 Worker Base URL（例如 https://xxx.workers.dev）
- *  - 当用户明确选择「直连官方接口(直连 CORS)」时，AI 请求可绕过代理直接 fetch。
- * 纯原生 JS，无任何构建依赖。
+/* VTuber Clip Studio · 网络接口层
+ * 负责调用 AI 接口、B 站查重助手、YouTube 雷达以及本地下载助手。
  */
 (function (global) {
   "use strict";
@@ -70,7 +66,7 @@
       data = { raw: text };
     }
     if (!res.ok) {
-      const msg = (data && (data.error || data.detail || data.message)) || `HTTP ${res.status}`;
+      const msg = (data && (data.error || data.detail || data.message)) || `请求失败 (${res.status})`;
       const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
       err.status = res.status;
       err.data = data;
@@ -99,7 +95,7 @@
         return await parseResponse(res);
       } catch (e) {
         if (e && (e.name === "AbortError" || /abort/i.test(String(e.message || "")))) {
-          throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）：接口长时间未响应`);
+          throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒），接口长时间未响应`);
         }
         throw e;
       } finally {
@@ -110,18 +106,10 @@
     return parseResponse(res);
   }
 
-  // ---------------------------------------------------------------------------
-  // Health
-  // ---------------------------------------------------------------------------
   async function health() {
     return proxyFetch("/api/health");
   }
 
-  // ---------------------------------------------------------------------------
-  // AI Proxy: /api/proxy/ai
-  // JSON mode: { base_url, path, api_key, method, payload }
-  // Multipart mode (audio transcriptions): FormData with base_url, path, api_key, file + extra fields
-  // ---------------------------------------------------------------------------
   function isLocalBase(baseUrl) {
     return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(String(baseUrl || ""));
   }
@@ -135,9 +123,9 @@
     const path = o.path || "/chat/completions";
     const payload = Object.assign({ model, messages, temperature: o.temperature === undefined ? 0.2 : o.temperature }, o.extra || {});
 
-    if (!baseUrl) throw new Error("未填写 AI 接口 Base URL");
-    if (!model) throw new Error("未填写模型名");
-    if (!apiKey && !isLocalBase(baseUrl)) throw new Error("当前 AI 接口尚未填写 API Key，请前往「🔌 AI 与 B 站配置」填写");
+    if (!baseUrl) throw new Error("请先填写 AI 接口地址");
+    if (!model) throw new Error("请先选择或填写模型名称");
+    if (!apiKey && !isLocalBase(baseUrl)) throw new Error("请先在「🔌 AI 与 B 站配置」填写 API Key");
 
     const direct = String(o.proxy_mode || "proxy").toLowerCase() === "direct";
     if (direct) {
@@ -149,7 +137,7 @@
       const data = await parseResponse(res);
       if (o.returnFull) return data;
       const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      if (typeof c !== "string") throw new Error("AI 返回格式异常（缺少 choices[0].message.content）");
+      if (typeof c !== "string") throw new Error("AI 返回内容格式异常，请稍后重试或切换模型");
       return c;
     }
 
@@ -161,10 +149,9 @@
     if (o.returnFull) return data;
     const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (typeof c !== "string") {
-      // Some gateways wrap differently; keep raw text as fallback
       if (data && typeof data.content === "string") return data.content;
       if (data && typeof data.raw === "string") return data.raw;
-      throw new Error("AI 返回格式异常（缺少 choices[0].message.content）");
+      throw new Error("AI 返回内容格式异常，请稍后重试或切换模型");
     }
     return c;
   }
@@ -177,7 +164,7 @@
     const o = opts || {};
     const baseUrl = normalizeBaseUrl(o.base_url);
     const apiKey = String(o.api_key || "").trim();
-    if (!baseUrl) throw new Error("请先填写 Base URL");
+    if (!baseUrl) throw new Error("请先填写接口地址");
     const direct = String(o.proxy_mode || "proxy").toLowerCase() === "direct";
     let data;
     if (direct) {
@@ -204,8 +191,8 @@
     const apiKey = String(o.api_key || "").trim();
     const model = String(o.model || "").trim();
     const blob = o.blob;
-    if (!baseUrl) throw new Error("未填写听译接口 Base URL");
-    if (!model) throw new Error("未填写听译模型名");
+    if (!baseUrl) throw new Error("请先填写听译接口地址");
+    if (!model) throw new Error("请先填写听译模型名");
     if (!blob) throw new Error("缺少音频数据");
     const filename = o.filename || "audio.wav";
     const responseFormat = o.response_format || "verbose_json";
@@ -237,29 +224,21 @@
     return parseResponse(res);
   }
 
-  // ---------------------------------------------------------------------------
-  // Bilibili proxy: /api/bili/nav, /api/bili/search, /api/bili/view
-  // Cookie is sent as X-Bili-Cookie header (never in URL or logs).
-  // ---------------------------------------------------------------------------
   function biliHeaders(cookie) {
     const c = String(cookie === undefined ? getBiliCookie() : cookie || "").trim();
     return c ? { "X-Bili-Cookie": c } : {};
   }
 
-
-  // Bilibili helper bridge (Tampermonkey userscript): requests run in the
-  // user's own browser with their Bilibili login; the page never sees cookies.
-  // Falls back to the server /api/bili/* proxy when no helper is installed.
   let biliHelperPromise = null;
   function biliHelperRequest(action, fields, timeoutMs) {
     if (typeof window === "undefined" || !window.addEventListener || !window.postMessage) {
-      return Promise.reject(new Error("no window"));
+      return Promise.reject(new Error("当前环境不支持助手通信"));
     }
     return new Promise((resolve, reject) => {
       const id = `vcs-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const timer = setTimeout(() => {
         window.removeEventListener("message", onMsg);
-        reject(new Error("helper timeout"));
+        reject(new Error("助手脚本响应超时"));
       }, timeoutMs || 15000);
       function onMsg(event) {
         if (event.origin && event.origin !== window.location.origin) return;
@@ -340,9 +319,6 @@
       }));
   }
 
-  // ---------------------------------------------------------------------------
-  // YouTube radar / resolve via pure fetch HTML parsing
-  // ---------------------------------------------------------------------------
   async function ytRadar(opts) {
     const o = opts || {};
     const params = new URLSearchParams();
@@ -379,28 +355,80 @@
     });
   }
 
-
-  // Local download helper (download-helper.py on the user's PC, yt-dlp)
+  // Local download helper bridge
   const DOWNLOAD_HELPER_BASE = "http://127.0.0.1:8766";
-  async function downloadHelperPing() {
-    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/ping`, { method: "GET" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  async function downloadHelperPing(timeoutMs) {
+    const init = { method: "GET" };
+    let timer = null;
+    if (typeof AbortController !== "undefined") {
+      const ctrl = new AbortController();
+      init.signal = ctrl.signal;
+      timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, Number(timeoutMs || 2500));
+    }
+    try {
+      const res = await fetch(`${DOWNLOAD_HELPER_BASE}/ping`, init);
+      if (!res.ok) throw new Error(`本地助手返回异常 (${res.status})`);
+      return res.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
-  async function downloadViaHelper(url, title) {
+  async function downloadHelperGetConfig() {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/config`, { method: "GET" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || `读取目录配置失败 (${res.status})`);
+    return data;
+  }
+  async function downloadHelperSetConfig(downloadDir) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ download_dir: String(downloadDir || "").trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || `保存目录设置失败 (${res.status})`);
+    return data;
+  }
+  async function downloadViaHelper(url, title, downloadDir) {
+    const body = { url: String(url || ""), title: String(title || "") };
+    if (downloadDir && String(downloadDir).trim()) body.download_dir = String(downloadDir).trim();
     const res = await fetch(`${DOWNLOAD_HELPER_BASE}/download`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: String(url || ""), title: String(title || "") }),
+      body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.message || `HTTP ${res.status}`);
+    if (!res.ok || !data.ok) throw new Error(data.message || `发起下载失败 (${res.status})`);
     return data;
   }
   async function downloadHelperStatus(jobId) {
     const res = await fetch(`${DOWNLOAD_HELPER_BASE}/status?id=${encodeURIComponent(jobId)}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || `查询进度失败 (${res.status})`);
+    return data;
+  }
+  async function downloadHelperFetchFile(jobId, fallbackName) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/file?id=${encodeURIComponent(jobId)}`, { method: "GET" });
+    if (!res.ok) {
+      let msg = `读取已下载视频失败 (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j && j.message) msg = j.message;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const rawHeader = res.headers.get("X-File-Name") || "";
+    let filename = fallbackName || "video.mp4";
+    if (rawHeader) {
+      try { filename = decodeURIComponent(rawHeader); } catch (_) { filename = rawHeader; }
+    }
+    const mime = blob.type || res.headers.get("Content-Type") || "video/mp4";
+    if (typeof File !== "undefined") {
+      return new File([blob], filename, { type: mime });
+    }
+    blob.name = filename;
+    return blob;
   }
 
   const Proxy = {
@@ -424,8 +452,11 @@
     filterDuration,
     sanitizeRadarPayload,
     downloadHelperPing,
+    downloadHelperGetConfig,
+    downloadHelperSetConfig,
     downloadViaHelper,
     downloadHelperStatus,
+    downloadHelperFetchFile,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = Proxy;

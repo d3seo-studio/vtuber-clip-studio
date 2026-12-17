@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""VTuber Clip Studio · 本地下载助手
+"""VTuber Clip Studio · 本地下载助手 v1.1.0
 
-用法：
-  1. 先装 yt-dlp：  pip install -U yt-dlp
-  2. 双击运行本脚本（或 python download-helper.py），保持窗口开着
-  3. 回到网页版，点候选卡片上的「⬇️ yt-dlp下载」，视频会下到
-     下载目录/VTuberClipStudio 文件夹
-
-安全边界：
-  - 只监听 127.0.0.1，只接受 vtuber-clip-studio.pages.dev 与本机页面来源
-  - 只接受 YouTube 链接，不执行任意命令
+双击运行本脚本（或命令行运行 python download-helper.py），保持窗口开着。
+回到网页版点「✂️ 一键开烤」即可自动下载视频并直接导入熟肉工作台。
+支持在网页设置区或下载弹窗中自由修改「自动下载保存目录」。
 """
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -23,19 +18,97 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, quote, urlparse
 
 PORT = 8766
-ALLOWED_ORIGINS = {
-    "https://vtuber-clip-studio.pages.dev",
-    "http://127.0.0.1:8765",
-    "http://localhost:8765",
-}
+VERSION = "1.1.0"
+CONFIG_PATH = Path.home() / ".vtuber_clip_studio_helper.json"
+DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "VTuberClipStudio"
+
+ALLOWED_ORIGIN_RE = re.compile(
+    r"^(https://vtuber-clip-studio\.pages\.dev|http://(127\.0\.0\.1|localhost)(:\d+)?)$",
+    re.I,
+)
 YT_URL_RE = re.compile(
     r"^https?://(www\.|m\.)?(youtube\.com/(watch\?|shorts/|live/)|youtu\.be/)",
     re.I,
 )
-DOWNLOAD_DIR = Path.home() / "Downloads" / "VTuberClipStudio"
+YT_ID_RE = re.compile(r"(?:v=|/shorts/|/live/|youtu\.be/)([A-Za-z0-9_-]{11})")
+INVALID_PATH_CHARS_RE = re.compile(r'[\x00-\x1f<>"|?*]')
+
 JOBS = {}
+CONFIG_LOCK = threading.Lock()
+
+
+def _load_saved_dir() -> Path:
+    try:
+        if CONFIG_PATH.is_file():
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = str(data.get("download_dir") or "").strip()
+            if raw:
+                return Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
+    except Exception:
+        pass
+    return DEFAULT_DOWNLOAD_DIR.resolve()
+
+
+def _save_dir_to_disk(target: Path) -> None:
+    try:
+        CONFIG_PATH.write_text(
+            json.dumps({"download_dir": str(target)}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+CURRENT_DOWNLOAD_DIR = _load_saved_dir()
+
+
+def get_download_dir() -> Path:
+    with CONFIG_LOCK:
+        return CURRENT_DOWNLOAD_DIR
+
+
+def validate_and_prepare_dir(raw_dir: str) -> tuple[bool, Path | None, str]:
+    raw = str(raw_dir or "").strip()
+    if not raw:
+        target = DEFAULT_DOWNLOAD_DIR.resolve()
+    else:
+        # On Windows, allow drive letter colon (e.g. D:\Videos) while rejecting illegal chars elsewhere
+        check_str = raw[2:] if (len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha()) else raw
+        if INVALID_PATH_CHARS_RE.search(check_str):
+            return False, None, "目录路径包含非法字符，请重新填写"
+        try:
+            expanded = os.path.expandvars(os.path.expanduser(raw))
+            target = Path(expanded).resolve()
+        except Exception as e:
+            return False, None, f"目录路径无效：{e}"
+
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        if not target.is_dir():
+            return False, None, "该路径不是有效的文件夹"
+        probe = target / f".vcs_write_test_{uuid.uuid4().hex[:8]}"
+        probe.write_bytes(b"ok")
+        probe.unlink(missing_ok=True)
+    except PermissionError:
+        return False, None, "没有该目录的写入权限，请换一个文件夹"
+    except OSError as e:
+        return False, None, f"无法创建或写入该目录：{e}"
+
+    return True, target, ""
+
+
+def set_download_dir(raw_dir: str) -> tuple[bool, Path | None, str]:
+    global CURRENT_DOWNLOAD_DIR
+    ok, target, err = validate_and_prepare_dir(raw_dir)
+    if not ok or target is None:
+        return False, None, err
+    with CONFIG_LOCK:
+        CURRENT_DOWNLOAD_DIR = target
+        _save_dir_to_disk(target)
+    return True, target, ""
 
 
 def ytdlp_cmd():
@@ -44,64 +117,146 @@ def ytdlp_cmd():
     return [sys.executable, "-m", "yt_dlp"]
 
 
-def run_download(job_id, url, title):
+def _extract_yt_id(url: str) -> str:
+    m = YT_ID_RE.search(str(url or ""))
+    return m.group(1) if m else ""
+
+
+def _resolve_downloaded_file(target_dir: Path, candidates: list[str], yt_id: str, started_at: float) -> Path | None:
+    for p in reversed(candidates):
+        if not p:
+            continue
+        fp = Path(p.strip().strip('"'))
+        if fp.is_file() and fp.stat().st_size > 0:
+            return fp
+    # Fallback: scan target_dir for matching [yt_id] or most recently modified video file
+    video_exts = {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
+    matched = []
+    recent = []
+    try:
+        for entry in target_dir.iterdir():
+            if not entry.is_file() or entry.suffix.lower() not in video_exts:
+                continue
+            st = entry.stat()
+            if st.st_size <= 0:
+                continue
+            if yt_id and f"[{yt_id}]" in entry.name:
+                matched.append((st.st_mtime, entry))
+            elif st.st_mtime >= started_at - 5:
+                recent.append((st.st_mtime, entry))
+    except Exception:
+        pass
+    if matched:
+        matched.sort(key=lambda x: x[0], reverse=True)
+        return matched[0][1]
+    if recent:
+        recent.sort(key=lambda x: x[0], reverse=True)
+        return recent[0][1]
+    return None
+
+
+def run_download(job_id: str, url: str, title: str, target_dir: Path):
     job = JOBS[job_id]
-    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    started_at = time.time()
+    yt_id = _extract_yt_id(url)
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        job.update(status="error", message=f"无法创建保存目录：{e}")
+        return
+
     safe_title = re.sub(r'[\\/:*?"<>|]', "_", str(title or "video"))[:80].strip() or "video"
-    out = str(DOWNLOAD_DIR / f"{safe_title} [%(id)s].%(ext)s")
+    out = str(target_dir / f"{safe_title} [%(id)s].%(ext)s")
     cmd = ytdlp_cmd() + [
-        "--newline", "--no-playlist",
-        "-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        "--newline",
+        "--no-playlist",
+        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
         "--merge-output-format", "mp4",
+        "--print", "after_move:__VCS_FILE__:%(filepath)s",
         "-o", out,
         url,
     ]
-    job.update(status="running", message="yt-dlp 下载中...")
+    job.update(status="running", message="正在连接并下载视频...", download_dir=str(target_dir))
+    file_candidates: list[str] = []
     try:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="ignore",
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
         )
-        last_file = ""
         for line in proc.stdout:
             line = line.strip()
             if not line:
                 continue
+            if line.startswith("__VCS_FILE__:"):
+                fp = line.split("__VCS_FILE__:", 1)[1].strip()
+                if fp:
+                    file_candidates.append(fp)
+                continue
             m = re.search(r"\[download\]\s+([\d.]+)%", line)
             if m:
-                job["progress"] = float(m.group(1))
-                job["message"] = f"下载中 {m.group(1)}%"
+                pct = float(m.group(1))
+                job["progress"] = min(98.0, pct)
+                job["message"] = f"下载中 {pct:.1f}%"
             if "Destination:" in line:
-                last_file = line.split("Destination:", 1)[1].strip()
+                file_candidates.append(line.split("Destination:", 1)[1].strip())
+            if "has already been downloaded" in line:
+                m_dup = re.search(r"\[download\]\s+(.+?)\s+has already been downloaded", line)
+                if m_dup:
+                    file_candidates.append(m_dup.group(1).strip())
             if "Merging formats into" in line:
-                last_file = line.split("Merging formats into", 1)[1].strip().strip('"')
-                job["message"] = "合并音视频中..."
+                file_candidates.append(line.split("Merging formats into", 1)[1].strip().strip('"'))
+                job["progress"] = 99.0
+                job["message"] = "正在合并音视频..."
             job["log"] = line[-200:]
         proc.wait()
         if proc.returncode == 0:
-            job.update(status="done", progress=100.0, message="下载完成", file=last_file)
+            final_fp = _resolve_downloaded_file(target_dir, file_candidates, yt_id, started_at)
+            if not final_fp:
+                job.update(status="error", message="下载似乎已完成，但未在保存目录找到视频文件")
+                return
+            mime = mimetypes.guess_type(final_fp.name)[0] or "video/mp4"
+            job.update(
+                status="done",
+                progress=100.0,
+                message="下载完成，正在导入工作台...",
+                file=str(final_fp),
+                filename=final_fp.name,
+                size=final_fp.stat().st_size,
+                mime=mime,
+                download_dir=str(target_dir),
+            )
         else:
-            job.update(status="error", message=f"yt-dlp 退出码 {proc.returncode}：{job.get('log', '')}")
+            job.update(status="error", message=f"下载失败（{job.get('log', '请检查网络或视频链接')}）")
     except FileNotFoundError:
-        job.update(status="error", message="未找到 yt-dlp，请先运行 pip install -U yt-dlp")
+        job.update(status="error", message="本机未检测到下载组件 yt-dlp，请先安装 yt-dlp 后再试")
     except Exception as e:
-        job.update(status="error", message=str(e))
+        job.update(status="error", message=f"下载出错：{e}")
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def _origin_ok(self) -> bool:
+        origin = self.headers.get("Origin") or ""
+        return not origin or bool(ALLOWED_ORIGIN_RE.match(origin))
+
     def _cors(self):
         origin = self.headers.get("Origin") or ""
-        if origin in ALLOWED_ORIGINS:
+        if origin and ALLOWED_ORIGIN_RE.match(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Expose-Headers", "Content-Disposition, X-File-Name, Content-Length")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
-    def _send_json(self, code, obj):
+    def _send_json(self, code: int, obj: dict):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self._cors()
@@ -110,31 +265,75 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _origin_ok(self):
-        origin = self.headers.get("Origin") or ""
-        return not origin or origin in ALLOWED_ORIGINS
-
     def do_OPTIONS(self):
         self.send_response(204)
         self._cors()
         self.end_headers()
 
     def do_GET(self):
-        if self.path == "/ping":
-            return self._send_json(200, {"ok": True, "helper": "vcs-download", "version": "1.0.0",
-                                         "download_dir": str(DOWNLOAD_DIR)})
-        if self.path.startswith("/status"):
-            from urllib.parse import urlparse, parse_qs
-            job_id = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/ping":
+            cur_dir = get_download_dir()
+            return self._send_json(200, {
+                "ok": True,
+                "helper": "vcs-download",
+                "version": VERSION,
+                "download_dir": str(cur_dir),
+                "default_dir": str(DEFAULT_DOWNLOAD_DIR.resolve()),
+            })
+
+        if path == "/config":
+            cur_dir = get_download_dir()
+            return self._send_json(200, {
+                "ok": True,
+                "download_dir": str(cur_dir),
+                "default_dir": str(DEFAULT_DOWNLOAD_DIR.resolve()),
+                "exists": cur_dir.is_dir(),
+            })
+
+        if path == "/status":
+            job_id = (parse_qs(parsed.query).get("id") or [""])[0]
             job = JOBS.get(job_id)
             if not job:
-                return self._send_json(404, {"ok": False, "message": "任务不存在"})
+                return self._send_json(404, {"ok": False, "message": "下载任务不存在"})
             return self._send_json(200, {"ok": True, **job})
-        return self._send_json(404, {"ok": False, "message": "not found"})
+
+        if path == "/file":
+            if not self._origin_ok():
+                return self._send_json(403, {"ok": False, "message": "来源不允许"})
+            job_id = (parse_qs(parsed.query).get("id") or [""])[0]
+            job = JOBS.get(job_id)
+            if not job or job.get("status") != "done" or not job.get("file"):
+                return self._send_json(404, {"ok": False, "message": "视频文件尚未就绪"})
+            fp = Path(job["file"])
+            if not fp.is_file():
+                return self._send_json(404, {"ok": False, "message": "本地视频文件已不存在或被移动"})
+            size = fp.stat().st_size
+            mime = job.get("mime") or mimetypes.guess_type(fp.name)[0] or "video/mp4"
+            encoded_name = quote(fp.name)
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(size))
+            self.send_header("X-File-Name", encoded_name)
+            self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{encoded_name}")
+            self.end_headers()
+            try:
+                with fp.open("rb") as f:
+                    while True:
+                        chunk = f.read(256 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        return self._send_json(404, {"ok": False, "message": "未找到接口"})
 
     def do_POST(self):
-        if self.path != "/download":
-            return self._send_json(404, {"ok": False, "message": "not found"})
         if not self._origin_ok():
             return self._send_json(403, {"ok": False, "message": "来源不允许"})
         try:
@@ -142,21 +341,65 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except Exception:
             return self._send_json(400, {"ok": False, "message": "请求格式错误"})
-        url = str(data.get("url") or "").strip()
-        if not YT_URL_RE.match(url):
-            return self._send_json(400, {"ok": False, "message": "只接受 YouTube 链接"})
-        job_id = uuid.uuid4().hex[:12]
-        JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "排队中",
-                        "url": url, "created_at": time.time()}
-        threading.Thread(target=run_download, args=(job_id, url, data.get("title")),
-                         daemon=True).start()
-        return self._send_json(200, {"ok": True, "job_id": job_id})
+
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/config":
+            raw_dir = data.get("download_dir", "")
+            ok, target, err = set_download_dir(raw_dir)
+            if not ok or target is None:
+                return self._send_json(400, {"ok": False, "message": err})
+            return self._send_json(200, {
+                "ok": True,
+                "download_dir": str(target),
+                "default_dir": str(DEFAULT_DOWNLOAD_DIR.resolve()),
+                "exists": True,
+                "message": "保存目录已生效",
+            })
+
+        if path == "/download":
+            url = str(data.get("url") or "").strip()
+            if not YT_URL_RE.match(url):
+                return self._send_json(400, {"ok": False, "message": "仅支持下载 YouTube 视频链接"})
+            raw_dir = str(data.get("download_dir") or "").strip()
+            if raw_dir:
+                ok, target_dir, err = set_download_dir(raw_dir)
+                if not ok or target_dir is None:
+                    return self._send_json(400, {"ok": False, "message": f"保存目录无效：{err}"})
+            else:
+                ok, target_dir, err = validate_and_prepare_dir(str(get_download_dir()))
+                if not ok or target_dir is None:
+                    return self._send_json(400, {"ok": False, "message": f"保存目录不可用：{err}"})
+
+            job_id = uuid.uuid4().hex[:12]
+            JOBS[job_id] = {
+                "status": "queued",
+                "progress": 0.0,
+                "message": "排队中...",
+                "url": url,
+                "download_dir": str(target_dir),
+                "created_at": time.time(),
+            }
+            threading.Thread(
+                target=run_download,
+                args=(job_id, url, data.get("title"), target_dir),
+                daemon=True,
+            ).start()
+            return self._send_json(200, {
+                "ok": True,
+                "job_id": job_id,
+                "download_dir": str(target_dir),
+            })
+
+        return self._send_json(404, {"ok": False, "message": "未找到接口"})
 
 
 if __name__ == "__main__":
     print("=" * 56)
-    print("VTuber Clip Studio · 本地下载助手 v1.0.0")
-    print(f"监听 http://127.0.0.1:{PORT} ，下载目录：{DOWNLOAD_DIR}")
-    print("保持本窗口开着，回网页版点「⬇️ yt-dlp下载」即可。Ctrl+C 退出。")
+    print(f"VTuber Clip Studio · 本地下载助手 v{VERSION}")
+    print(f"当前保存目录：{get_download_dir()}")
+    print("保持本窗口开着，回到网页版点「✂️ 一键开烤」即可自动下载并导入工作台。")
+    print("按 Ctrl+C 可退出。")
     print("=" * 56)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

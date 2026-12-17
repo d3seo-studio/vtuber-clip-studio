@@ -100,7 +100,7 @@ def check_html_ids():
         check(css_cls in css_txt, f"style.css 包含完整样式 {css_cls}")
     check(len(css_txt) > 20000, "style.css 含完整基础样式与轻量版样式", f"{len(css_txt)} bytes")
     check("cfgBiliCookie" not in html, "已取消 SESSDATA 填写入口")
-    check("/bili-helper.user.js" in html and "Tampermonkey" in html, "页面含 B站防撞车助手油猴脚本安装引导")
+    check("/bili-helper.user.js" in html and "防撞车" in html, "页面含 B站防撞车助手油猴脚本安装引导")
     helper_js = (ROOT / "public" / "bili-helper.user.js").read_text(encoding="utf-8") if (ROOT / "public" / "bili-helper.user.js").exists() else ""
     check("GM_xmlhttpRequest" in helper_js and "vcs-bili-request" in helper_js and "api.bilibili.com" in helper_js, "油猴助手脚本存在且仅桥接 B 站接口")
     html_no_code = re.sub(r"<code>.*?</code>", "", html, flags=re.S)
@@ -108,10 +108,10 @@ def check_html_ids():
     check("SESSDATA=" not in html_no_ph, "HTML 中未写死任何真实 Cookie 值（仅 placeholder 提示）")
     check('id="btnTestBiliNav"' in html and "🧪 测试 B 站登录态" in html, "含「🧪 测试 B 站登录态」按钮")
     check("download-helper.py" in html, "页面含本地下载助手说明")
-    check("B 站防撞车配置（推荐装助手脚本，免填 Cookie）" in html, "页面含「🅱️ B 站防撞车配置（推荐装助手脚本，免填 Cookie）」卡片")
+    check("B 站防撞车助手（油猴脚本）" in html, "页面含 B 站防撞车助手卡片")
     check("纯网页轻量版锁定 ≤ 11 分钟切片" in html, "工作台醒目标注「纯网页轻量版锁定 ≤ 11 分钟切片」")
     check("绝不包含自动投稿" in html, "明确声明绝不包含自动投稿")
-    check("localStorage" in html, "页面明确 Cookie 仅存浏览器 localStorage")
+    check("cfgBiliCookie" not in html, "页面无 SESSDATA 填写入口")
     # 需求 1：移除自动上浮开关
     check('id="wbAutoPos"' not in html and "自动贴原字上方" not in html, "已移除 #wbAutoPos「自动贴原字上方」开关")
     # 需求 3：赞助 / 帮配置弹窗
@@ -350,7 +350,7 @@ def run_http_tests():
         check(ready, "local_dev_server.py 启动并监听临时端口", base)
         if ready:
             st, hdr, body = http_req(base + "/")
-            check(st == 200 and "VTuber Clip Studio Pure-Web" in body.decode("utf-8", errors="ignore"), "GET / 返回 200 且为纯网页首页")
+            check(st == 200 and "VTuber Clip Studio" in body.decode("utf-8", errors="ignore"), "GET / 返回 200 且为纯网页首页")
             st, hdr, body = http_req(base + "/js/app.js")
             check(st == 200 and "MAX_DURATION_SEC = 660" in body.decode("utf-8", errors="ignore"), "GET /js/app.js 返回 200")
             st, hdr, body = http_req(base + "/avatars/kurumu.jpg")
@@ -893,7 +893,7 @@ rec(/const onModelsFieldChange = \(\) => \{/.test(radarHtmlSrc) && /modelsPage\.
 rec(/pickFreshModelFromList/.test(radarHtmlSrc), "doFetchModels 自动切换到拉取列表中的合适首项模型");
 rec(/renderSlotBoxes[\s\S]*当前：\$\{curGlobalModel\}/.test(radarHtmlSrc), "renderSlotBoxes 动态 placeholder 显示当前全局模型");
 rec(/function renderRadar\(\)[\s\S]*const meta = \$\("#radarMeta"\)/.test(radarHtmlSrc), "renderRadar 同步更新顶部 #radarMeta 状态栏");
-rec(/bili_check_code/.test(radarHtmlSrc) && /B 站查重被风控拦截/.test(radarHtmlSrc) && /未查重\(/.test(radarHtmlSrc), "B站防撞车 -412 等风控报错不再静默误判为绿色无人做");
+rec(/bili_check_code/.test(radarHtmlSrc) && /未查重\(请装防撞车脚本\)/.test(radarHtmlSrc) && /未查重\(/.test(radarHtmlSrc), "B站防撞车 -412 等风控报错不再静默误判为绿色无人做");
 
 // (i6) worker Shorts parsing + parseViewCount/parseDurationText
 const runWorkerShortsChecks = async () => {
@@ -1082,7 +1082,7 @@ def check_compliance():
     # README / MUSE_DEPLOY 双版本文档校验
     readme_checks = [
         ("在线网页轻量版" in readme and "本地 GPU 完整版" in readme, "README 同时介绍网页轻量版与本地 GPU 完整版"),
-        ("VTuber-Clip-Studio-分享包.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
+        ("VTuber-Clip-Studio-v1.0.2.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
         ("11 分钟" in readme and "660" in readme, "README 说明网页版 11 分钟（660 秒）硬锁"),
         ("一键安装依赖.bat" in readme and "启动_ClipStudio.pyw" in readme, "README 说明本地版 Windows 解压即用启动方式"),
         ("h264_nvenc" in readme and "output_zh.mp4" in readme and "压制前验 4 帧" in readme, "README 说明本地版 NVENC 压制与压制前验 4 帧"),

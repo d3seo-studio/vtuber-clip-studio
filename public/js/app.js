@@ -188,7 +188,7 @@
   async function persistConfig(toastTitle) {
     state.config = S.saveConfig ? S.saveConfig(state.config) : state.config;
     updateAiConfigLamp();
-    showLog(toastTitle || "💾 配置已保存", "配置已保存到当前浏览器 localStorage（不会上传到服务器）");
+    showLog(toastTitle || "💾 配置已保存", "配置已保存到你的浏览器本地（不会上传到服务器）");
     return state.config;
   }
 
@@ -297,7 +297,7 @@
       : realIdHits.length ? `<span class="tag red">🔴 B站已有熟肉</span>`
       : srcHits.length ? `<span class="tag yellow">🟡 B站有同场切片</span>`
       : (c.bili_check_error || (c.bili_check_code && c.bili_check_code !== 0))
-        ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站接口受限，请配置 B 站 Cookie 后重试")}">⚠️ 未查重(${escapeHtml(String(c.bili_check_code || "受限"))}需助手脚本)</span>`
+        ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站查重暂受限，请先安装防撞车助手油猴脚本后重试")}">⚠️ 未查重(请装防撞车脚本)</span>`
       : `<span class="tag green">🟢 B站还没人做</span>`;
     if (c.ai_status === "own") biliBadge = `<span class="tag pw-pill-purple">🟣 我自己发过</span>`;
     else if (c.ai_status === "red" && !ownHit) biliBadge = `<span class="tag red">🔴 B站已有熟肉</span>`;
@@ -318,11 +318,10 @@
           <div class="muted small">${escapeHtml(c.channel || "")}</div>
           <div class="clip-actions">
             <button class="btn primary btn-pick" data-id="${escapeAttr(c.id || "")}" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" data-ch="${escapeAttr(c.channel || "")}">✂️ 一键开烤</button>
-            <button class="btn btn-check-hit" data-id="${escapeAttr(c.id || "")}">🛡️ 一键防撞车</button>
-            <a class="btn" href="https://search.bilibili.com/all?keyword=${escapeAttr(encodeURIComponent(c.title || c.id || ""))}" target="_blank" rel="noopener" style="text-decoration:none" title="手动查重兜底：在 B 站搜索同名标题">🔍 去B站搜同名</a>
-            <button class="btn btn-ytdlp-dl" data-url="${escapeAttr(c.url || "")}" data-title="${escapeAttr(c.title || "")}" title="通过本机下载助手用 yt-dlp 下载（需先运行 download-helper.py）">⬇️ yt-dlp下载</button>
+            ${hitUrl
+              ? `<a class="btn" href="${escapeAttr(hitUrl)}" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(240,180,41,0.5);color:var(--yellow)" title="查看 B 站疑似撞车视频${firstHit && firstHit.bvid ? `（${escapeAttr(firstHit.bvid)}）` : ""}">🔗 看B站撞车</a>`
+              : `<a class="btn" href="https://search.bilibili.com/all?keyword=${escapeAttr(encodeURIComponent(c.title || c.id || ""))}" target="_blank" rel="noopener" style="text-decoration:none" title="去 B 站搜索同名视频核对">🔍 搜B站同名</a>`}
             <a class="btn" href="${escapeAttr(c.url || "#")}" target="_blank" rel="noopener" style="text-decoration:none">↗ 油管</a>
-            ${hitUrl ? `<a class="btn" href="${escapeAttr(hitUrl)}" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(240,180,41,0.45);color:var(--yellow)" title="${escapeAttr(firstHit.bvid || "")}">🔗 看撞车稿件</a>` : ""}
           </div>
         </div>
       </div>`;
@@ -387,54 +386,6 @@
 
     $$(".btn-pick").forEach((btn) => {
       btn.onclick = () => openCandidateInWorkbench(btn.dataset);
-    });
-    $$(".btn-ytdlp-dl").forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        const oldText = btn.textContent;
-        try {
-          btn.textContent = "⬇️ 连接助手...";
-          const { job_id } = await P.downloadViaHelper(btn.dataset.url, btn.dataset.title);
-          btn.textContent = "⬇️ 下载中...";
-          for (let i = 0; i < 600; i++) {
-            await new Promise((r) => setTimeout(r, 2000));
-            const st = await P.downloadHelperStatus(job_id);
-            if (st.status === "done") {
-              showLog("✅ yt-dlp 下载完成", st.file || "已保存到 下载/VTuberClipStudio");
-              break;
-            }
-            if (st.status === "error") throw new Error(st.message || "下载失败");
-            btn.textContent = `⬇️ ${Math.round(st.progress || 0)}%`;
-          }
-        } catch (e) {
-          showLog("❌ 下载助手未连接或下载失败", `${e.message || e}\n请先下载并运行本地下载助手 download-helper.py（配置页有说明），且已 pip install -U yt-dlp`);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = oldText;
-        }
-      };
-    });
-    $$(".btn-check-hit").forEach((btn) => {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        const old = btn.textContent;
-        btn.textContent = "🛡️ 查重中...";
-        try {
-          const chk = await crossCheckCandidateById(btn.dataset.id);
-          saveRadarToStorage(state.radar);
-          renderRadar();
-          if (chk && chk.blocked) {
-            showLog(`⚠️ B 站查重被风控拦截（${chk.code}）`, `请确认已安装 B站防撞车助手油猴脚本后重试 · ${chk.message || "request was banned"}`);
-          } else {
-            showLog("🛡️ 防撞车查重完成", `候选 ${btn.dataset.id} 已完成 B 站检索并保存结果`);
-          }
-        } catch (e) {
-          showLog("❌ 查重失败", e.message || String(e));
-        } finally {
-          btn.disabled = false;
-          btn.textContent = old;
-        }
-      };
     });
   }
 
@@ -529,18 +480,188 @@
     }
   }
 
+  let dlModalRunId = 0;
+  let dlModalCandidate = null;
+
+  function closeDownloadModal() {
+    dlModalRunId += 1;
+    const modal = $("#downloadModal");
+    if (modal) modal.classList.add("hidden");
+  }
+
+  function setDlModalProgress(pct, statusText, detailText) {
+    const p = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+    if ($("#dlModalPct")) $("#dlModalPct").textContent = `${p}%`;
+    if ($("#dlModalFill")) $("#dlModalFill").style.width = `${p}%`;
+    if (statusText !== undefined && $("#dlModalStatus")) $("#dlModalStatus").textContent = statusText;
+    if (detailText !== undefined && $("#dlModalDetail")) $("#dlModalDetail").textContent = detailText;
+  }
+
+  async function saveDownloadDirValue(rawDir, fromModal) {
+    const dir = String(rawDir || "").trim();
+    if (S.setDownloadDir) S.setDownloadDir(dir);
+    state.config = state.config || {};
+    state.config.download = Object.assign({}, state.config.download || {}, { save_dir: dir });
+    if ($("#cfgDownloadDir") && $("#cfgDownloadDir").value.trim() !== dir) $("#cfgDownloadDir").value = dir;
+    if ($("#dlModalDir") && $("#dlModalDir").value.trim() !== dir) $("#dlModalDir").value = dir;
+
+    const statusEl = $("#dlDirStatus");
+    const ping = P.downloadHelperPing ? await P.downloadHelperPing(1600) : { ok: false };
+    if (ping && ping.ok && P.downloadHelperSetConfig) {
+      try {
+        const res = await P.downloadHelperSetConfig(dir);
+        const resolved = (res && res.download_dir) || dir || "默认下载目录";
+        if (statusEl) statusEl.textContent = `✅ 目录已保存并校验通过：${resolved}`;
+        showToast("💾 下载目录已保存", resolved, { duration: 2800 });
+        return { ok: true, download_dir: resolved };
+      } catch (e) {
+        const msg = e.message || "目录不可用，请检查路径是否正确";
+        if (statusEl) statusEl.textContent = `❌ ${msg}`;
+        if (fromModal) setDlModalProgress(0, "❌ 保存目录无效", msg);
+        showToast("❌ 下载目录校验失败", msg, { duration: 3600 });
+        return { ok: false, error: msg };
+      }
+    }
+    const hint = dir ? `💾 已记住目录：${dir}（运行本地下载助手后会自动创建并生效）` : "💾 已恢复使用默认下载目录";
+    if (statusEl) statusEl.textContent = hint;
+    showToast("💾 下载目录已保存", dir || "默认下载目录", { duration: 2600 });
+    return { ok: true, download_dir: dir };
+  }
+
+  async function refreshHelperStatus(showFeedback) {
+    const el = $("#dlHelperStatus");
+    const dirEl = $("#dlDirStatus");
+    if (el) el.textContent = "⏳ 检测中...";
+    const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
+    if (ping && ping.ok) {
+      if (el) el.textContent = `✅ 本地下载助手已连接`;
+      try {
+        const cfgRes = P.downloadHelperGetConfig ? await P.downloadHelperGetConfig() : null;
+        const helperDir = (cfgRes && cfgRes.download_dir) || ping.download_dir || "";
+        const localDir = S.getDownloadDir ? S.getDownloadDir() : "";
+        if (!localDir && helperDir && $("#cfgDownloadDir")) {
+          $("#cfgDownloadDir").placeholder = `当前默认：${helperDir}`;
+        }
+        if (dirEl && helperDir) {
+          dirEl.textContent = `当前实际保存目录：${localDir || helperDir}`;
+        }
+      } catch (_) {}
+      if (showFeedback) showToast("✅ 本地下载助手已连接", "点「✂️ 一键开烤」可自动下载并导入工作台", { duration: 2800 });
+      return true;
+    }
+    if (el) el.textContent = "未检测到运行中的本地下载助手（可不装，直接拖入本地视频）";
+    if (showFeedback) showToast("未检测到本地下载助手", "请先下载并运行本地下载助手，或直接拖入本地视频开烤", { duration: 3400 });
+    return false;
+  }
+
+  async function startModalDownload() {
+    if (!dlModalCandidate) return;
+    const runId = ++dlModalRunId;
+    const cand = dlModalCandidate;
+    if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.add("hidden");
+    if ($("#dlModalProgWrap")) $("#dlModalProgWrap").classList.remove("hidden");
+    setDlModalProgress(2, "正在连接本地下载助手...", "即将自动下载并转入熟肉工作台");
+
+    const ping = P.downloadHelperPing ? await P.downloadHelperPing(2200) : { ok: false };
+    if (runId !== dlModalRunId) return;
+    if (!ping || !ping.ok) {
+      setDlModalProgress(0, "未检测到本地下载助手", "你可以下载并运行本地助手后重试，也可以直接拖入已备好的本地视频。");
+      if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+      return;
+    }
+
+    const customDir = ($("#dlModalDir") && $("#dlModalDir").value.trim()) || (S.getDownloadDir ? S.getDownloadDir() : "");
+    if (customDir && S.setDownloadDir) S.setDownloadDir(customDir);
+
+    let jobId = "";
+    let actualDir = customDir || ping.download_dir || "";
+    try {
+      const startRes = await P.downloadViaHelper(cand.url, cand.title, customDir);
+      if (runId !== dlModalRunId) return;
+      jobId = startRes.job_id;
+      if (startRes.download_dir) actualDir = startRes.download_dir;
+      setDlModalProgress(6, "已开始下载视频...", actualDir ? `保存目录：${actualDir}` : "正在拉取视频流...");
+    } catch (e) {
+      if (runId !== dlModalRunId) return;
+      setDlModalProgress(0, "❌ 启动下载失败", e.message || String(e));
+      if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+      return;
+    }
+
+    for (let i = 0; i < 600; i++) {
+      await new Promise((r) => setTimeout(r, 1200));
+      if (runId !== dlModalRunId) return;
+      let st;
+      try {
+        st = await P.downloadHelperStatus(jobId);
+      } catch (e) {
+        setDlModalProgress(0, "❌ 本地下载助手连接中断", e.message || "请确认本地下载助手窗口仍在运行");
+        if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+        return;
+      }
+      if (runId !== dlModalRunId) return;
+      if (st.status === "error") {
+        setDlModalProgress(0, "❌ 下载失败", st.message || "视频下载出错，请重试或手动拖入本地视频");
+        if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+        return;
+      }
+      if (st.status === "done") {
+        setDlModalProgress(96, "下载完成，正在自动导入工作台...", st.file ? `已保存到：${st.file}` : "正在载入视频到工作台...");
+        try {
+          const fetched = await P.downloadHelperFetchFile(jobId);
+          if (runId !== dlModalRunId) return;
+          setDlModalProgress(99, "正在校验视频时长并创建项目...", fetched.filename);
+          const imported = await importLocalVideoFile(fetched.file, {
+            title: cand.title,
+            source_url: cand.url,
+            channel: cand.channel,
+            force_new: true,
+          });
+          if (runId !== dlModalRunId) return;
+          if (imported && imported.ok) {
+            setDlModalProgress(100, "✅ 已导入工作台！", "请确认上方标黄的「🎯 文字扫描区」后点击「① 提取字幕」");
+            closeDownloadModal();
+            switchPage("workbench");
+            showToast("✅ 视频已自动导入工作台", "请确认标黄的「🎯 文字扫描区」后点击「① 提取字幕」", { duration: 4200 });
+          } else {
+            setDlModalProgress(0, "⚠️ 导入工作台未完成", (imported && imported.reason) || "请检查视频时长是否超过 11 分钟");
+          }
+        } catch (e) {
+          setDlModalProgress(95, "⚠️ 视频已下载但自动导入失败", `${e.message || e}（可直接把已下载的视频拖入下方继续开烤）`);
+          if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+        }
+        return;
+      }
+      const pct = Math.max(6, Math.min(94, Number(st.progress || 0)));
+      const msg = st.message ? `下载进度：${st.message}` : (actualDir ? `保存目录：${actualDir}` : "正在下载...");
+      setDlModalProgress(pct, `正在下载视频（${Math.round(pct)}%）...`, msg);
+    }
+    setDlModalProgress(0, "⚠️ 下载等待超时", "请检查本地下载助手窗口状态，或直接拖入本地视频。");
+    if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+  }
+
   function openCandidateInWorkbench(ds) {
-    switchPage("workbench");
-    const url = ds.url || "";
-    createProject({
+    dlModalCandidate = {
+      id: ds.id || "",
+      url: ds.url || "",
       title: ds.title || "未命名切片",
-      source_url: url,
       channel: ds.ch || "",
-    }).then((meta) => {
-      showLog("✂️ 已创建纯网页项目", `已预填标题：${meta.title}\n纯网页轻量版不支持服务端下载，请把 ≤11 分钟的切片拖入工作台开始烤字幕。`);
-      const banner = $("#wbDurationLockBanner");
-      if (banner) banner.style.borderColor = "var(--border-gold)";
-    }).catch((e) => showLog("❌ 创建项目失败", e.message || String(e)));
+    };
+    const modal = $("#downloadModal");
+    if (!modal) {
+      switchPage("workbench");
+      createProject({
+        title: dlModalCandidate.title,
+        source_url: dlModalCandidate.url,
+        channel: dlModalCandidate.channel,
+      }).catch((e) => showLog("❌ 创建项目失败", e.message || String(e)));
+      return;
+    }
+    if ($("#dlModalTitle")) $("#dlModalTitle").textContent = dlModalCandidate.title;
+    if ($("#dlModalMeta")) $("#dlModalMeta").textContent = dlModalCandidate.channel ? `频道：${dlModalCandidate.channel}` : "准备自动下载并转入工作台";
+    if ($("#dlModalDir")) $("#dlModalDir").value = S.getDownloadDir ? S.getDownloadDir() : "";
+    modal.classList.remove("hidden");
+    startModalDownload();
   }
 
   // Bounded concurrency pool: run async fn over items with at most `limit` in flight.
@@ -678,7 +799,7 @@
     const maxTotal = Math.max(60, targets.length * perTargetMax);
     const gtaList = [];
     const cookie = S.getBiliCookie ? S.getBiliCookie() : "";
-    showLog("📡 正在刷新今日推荐", `正在通过纯 fetch 代理检索全部 ${targets.length} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
+    showLog("📡 正在刷新今日推荐", `正在检索全部 ${targets.length} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
     // 1) Scan ALL targets with a bounded concurrency pool (3 in flight)
     let doneCount = 0;
     const perTargetResults = await mapPool(targets, 3, async (t) => {
@@ -966,7 +1087,7 @@
       state.pendingRecheck = null;
     }
     const dirTxt = $("#projectDirText");
-    if (dirTxt) dirTxt.textContent = `${pid} · IndexedDB 本地项目`;
+    if (dirTxt) dirTxt.textContent = `${pid} · 本地项目`;
     renderDelivery((state.currentMeta && state.currentMeta.delivery) || {});
     // Restore video blob from IndexedDB if present
     const vid = $("#videoPlayer");
@@ -1032,8 +1153,9 @@
     });
   }
 
-  async function importLocalVideoFile(file) {
-    if (!file) return;
+  async function importLocalVideoFile(file, extraMeta) {
+    if (!file) return { ok: false, reason: "未选择视频文件" };
+    const metaOpt = extraMeta && typeof extraMeta === "object" ? extraMeta : {};
     showLog("📂 正在校验本地视频时长", `文件：${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
     // Validate metadata on a hidden video element before creating project
     const check = await new Promise((resolve) => {
@@ -1059,30 +1181,33 @@
     if (!check.ok) {
       alertModal(`❌ 无法载入视频：${check.reason}`);
       showLog("❌ 视频载入失败", check.reason);
-      return;
+      return { ok: false, reason: check.reason };
     }
     const verdict = validateVideoDuration(check.duration);
     if (!verdict.ok) {
       const ghUrl = (C && C.GITHUB_RELEASES_URL) || "";
       alertModal(`⛔ ${verdict.reason}\n\n如需处理超过 11 分钟的切片或一键压制，请前往 GitHub 下载本地 GPU 完整版：\n${ghUrl}`, "纯网页轻量版锁定 ≤ 11 分钟切片");
-      showLog("⛔ 视频被 11 分钟硬锁拦截", `${verdict.reason}（可去 GitHub Releases 下载本地版处理长视频）`);
-      return;
+      showLog("⛔ 视频被 11 分钟硬锁拦截", `${verdict.reason}（可去下载本地完整版处理长视频）`);
+      return { ok: false, reason: verdict.reason };
     }
     // Create / reuse project for this file
-    const pid = state.currentPid || makeProjectId();
-    const title = file.name.replace(/\.[^.]+$/, "");
+    const pid = metaOpt.project_id || (metaOpt.force_new ? makeProjectId() : (state.currentPid || makeProjectId()));
+    const title = metaOpt.title || file.name.replace(/\.[^.]+$/, "");
     await S.saveProjectMeta({
       project_id: pid,
       title,
+      source_url: metaOpt.source_url || (state.currentMeta && state.currentMeta.source_url) || "",
+      channel: metaOpt.channel || (state.currentMeta && state.currentMeta.channel) || "",
       filename: file.name,
       duration_sec: Math.round(check.duration * 100) / 100,
-      delivery: (state.currentMeta && state.currentMeta.delivery) || {},
+      delivery: metaOpt.force_new ? {} : ((state.currentMeta && state.currentMeta.delivery) || {}),
       created_at: new Date().toISOString(),
     });
     try { await S.saveVideoRef(pid, file, file.name); } catch (_) {}
     setVideoSource(file, file.name);
     await loadProjects(pid);
     showLog("✅ 本地视频已载入（≤ 11 分钟校验通过）", `${file.name} · 时长 ${check.duration.toFixed(1)}s · ${check.width}x${check.height}`);
+    return { ok: true, project_id: pid, duration: check.duration };
   }
 
   function updateUndoClearBtn() {
@@ -1128,7 +1253,7 @@
       $("#wbJobStage").textContent = warns > 0 ? `· 当前字幕轴仍有 ${warns} 条待替换` : "· 点击右侧绿色按钮正式写入";
       $("#wbJobPct").textContent = "100%";
       $("#wbJobFill").style.width = "100%";
-      $("#wbJobDetail").textContent = "视觉 AI 识别结果已暂存到 IndexedDB，点右侧「✅ 应用复核结果到字幕轴」即可正式写入并清除标黄；或点「丢弃复核」保留原字幕。";
+      $("#wbJobDetail").textContent = "视觉 AI 识别结果已暂存，点右侧「✅ 应用复核结果到字幕轴」即可正式写入并清除标黄；或点「丢弃复核」保留原字幕。";
       $("#btnWbPause").style.display = "none";
       $("#btnWbCancel").style.display = "none";
       if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").style.display = "none";
@@ -1462,11 +1587,10 @@
       if ($("#wbScanFps")) scanCfg.scan_fps = Math.max(1, Math.min(10, Number($("#wbScanFps").value || 2)));
       if ($("#hcDiffThreshold")) scanCfg.diff_threshold = Number($("#hcDiffThreshold").value || 0.035);
       const scanMode = $("#scanModeSelect") ? $("#scanModeSelect").value : "auto";
-      if (scanMode === "white_outline") scanCfg.diff_threshold = (scanCfg.diff_threshold || 0.035) * 0.7;
-      if (scanMode === "dark_outline") scanCfg.diff_threshold = (scanCfg.diff_threshold || 0.035) * 1.5;
+      scanCfg.scan_mode = scanMode;
 
       if (mode === "audio_asr") {
-        log("开始 AI 听译：解码音频为 16kHz 单声道 WAV...");
+        log("开始 AI 听译：正在提取人声音频...");
         const events = await AI.transcribeAudioAsr({
           cfg, blob: state.currentVideoBlob,
           slot: S.resolveSlot(cfg, "audio_asr"),
@@ -1490,7 +1614,6 @@
       log(`开始浏览器抽帧（${scanCfg.scan_fps} fps）并合并画面不变时间段...`);
       const scanRes = await Scanner.scanVideo({
         src: state.currentVideoUrl,
-        video_element: $("#videoPlayer"),
         scan_cfg: scanCfg,
         project_id: pid,
         control: ctrl,
@@ -1837,7 +1960,8 @@
     if ($("#cfgDefModel")) $("#cfgDefModel").value = def.model || "";
     if ($("#cfgProxyMode")) $("#cfgProxyMode").value = def.proxy_mode || "proxy";
     if ($("#cfgProxyBase")) $("#cfgProxyBase").value = S.getProxyBase ? S.getProxyBase() : "";
-    if ($("#cfgBiliCookie")) $("#cfgBiliCookie").value = S.getBiliCookie ? S.getBiliCookie() : "";
+    if ($("#cfgDownloadDir")) $("#cfgDownloadDir").value = S.getDownloadDir ? S.getDownloadDir() : "";
+    refreshHelperStatus(false);
     if ($("#fetchedModelsList") && state.fetchedGatewayModels.length) {
       $("#fetchedModelsList").innerHTML = state.fetchedGatewayModels.map((m) => `<option value="${escapeAttr(m)}"></option>`).join("");
     }
@@ -1919,31 +2043,33 @@
 
   async function testBiliNav() {
     const statusEl = $("#biliNavStatus");
-    if (S.setBiliCookie) S.setBiliCookie(""); // SESSDATA 入口已取消，清除旧缓存
-    const cookie = "";
-    if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在测试 B 站登录态（优先走助手脚本）..."; }
+    if (S.setBiliCookie) S.setBiliCookie("");
+    if (statusEl) { statusEl.className = "pw-cookie-status"; statusEl.textContent = "⏳ 正在检测 B 站登录状态..."; }
     try {
-      const data = await P.biliNav(cookie);
+      const data = await P.biliNav("");
       if (data && data.isLogin) {
         if (statusEl) {
           statusEl.className = "pw-cookie-status ok";
-          statusEl.textContent = `✅ 登录有效：${data.uname || "（未知昵称）"} · UID ${data.mid || 0}（${data.via === "helper" ? "助手脚本" : "服务器"}）`;
+          statusEl.textContent = `✅ 登录有效：${data.uname || "（未知昵称）"} · UID ${data.mid || 0}`;
         }
         showLog("🧪 B 站登录态有效", `昵称：${data.uname}\nUID：${data.mid}`);
       } else {
+        const hint = data && data.via === "helper"
+          ? "请先在当前浏览器登录 B 站后再点一次测试"
+          : "未检测到防撞车助手油猴脚本，请先完成第 1 步安装并刷新页面";
         if (statusEl) {
           statusEl.className = "pw-cookie-status err";
-          statusEl.textContent = `⚠️ 未登录或被风控（code=${data && data.code !== undefined ? data.code : "?"}，${(data && data.message) || "未登录"}，通道：${data && data.via === "helper" ? "助手脚本" : "服务器-未检测到助手"}）`;
+          statusEl.textContent = `⚠️ 未登录或未装助手脚本：${hint}`;
         }
-        showLog("🧪 B 站登录态无效", `code=${data && data.code} · ${(data && data.message) || ""}`);
+        showLog("🧪 B 站登录态未就绪", hint);
       }
       return data;
     } catch (e) {
       if (statusEl) {
         statusEl.className = "pw-cookie-status err";
-        statusEl.textContent = `❌ 测试失败：${e.message || e}`;
+        statusEl.textContent = `❌ 检测失败：${e.message || e}`;
       }
-      showLog("❌ B 站登录态测试失败", e.message || String(e));
+      showLog("❌ B 站登录态检测失败", e.message || String(e));
       return null;
     }
   }
@@ -2406,12 +2532,12 @@
       state.health = h || {};
       const badge = $("#proxyStatusBadge");
       if (badge) {
-        badge.textContent = `🌐 代理就绪 · ≤${h.max_duration_sec || MAX_DURATION_SEC}s 硬锁`;
+        badge.textContent = `🌐 服务就绪 · 仅限 ≤11 分钟`;
         badge.classList.add("ok");
       }
     } catch (e) {
       const badge = $("#proxyStatusBadge");
-      if (badge) badge.textContent = "⚠️ 代理未连接（可填自定义 Worker）";
+      if (badge) badge.textContent = "⚠️ 在线服务未连接，请刷新重试";
     }
 
     await loadProjects();
@@ -2741,7 +2867,7 @@
       if (state.currentMeta) state.currentMeta.ocr_mode = mode;
       await S.saveSubs(state.currentPid, state.currentSubs);
       await S.saveProjectMeta(state.currentMeta || { project_id: state.currentPid });
-      showLog("💾 字幕已保存", `已保存 ${state.currentSubs.length} 条字幕到 IndexedDB`);
+      showLog("💾 字幕已保存", `已保存 ${state.currentSubs.length} 条字幕`);
     };
     if ($("#btnExportAss")) $("#btnExportAss").onclick = exportAss;
     if ($("#btnExportSrt")) $("#btnExportSrt").onclick = exportSrt;
@@ -3044,7 +3170,9 @@
     if ($("#cfgDefUrl")) $("#cfgDefUrl").onblur = () => { const f = normalizeCustomUrl($("#cfgDefUrl").value); if (f) $("#cfgDefUrl").value = f; };
     const saveModels = async (toastMsg) => {
       collectModelsConfig();
-      if ($("#cfgBiliCookie")) S.setBiliCookie(S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput($("#cfgBiliCookie").value.trim()) : $("#cfgBiliCookie").value.trim());
+      if ($("#cfgDownloadDir") && S.setDownloadDir) {
+        S.setDownloadDir($("#cfgDownloadDir").value.trim());
+      }
       await persistConfig(toastMsg || "💾 AI 与 B 站配置已保存");
       renderModelsPage();
     };
@@ -3056,7 +3184,7 @@
         modelsPage.addEventListener(evt, (e) => {
           const t = e.target;
           if (!t) return;
-          if (t.id === "cfgBiliCookie" || t.id === "cfgProxyBase" || t.id === "cfgDefUrl" || t.id === "cfgDefKey" || t.id === "cfgDefModel" || t.id === "cfgProxyMode") {
+          if (t.id === "cfgProxyBase" || t.id === "cfgDefUrl" || t.id === "cfgDefKey" || t.id === "cfgDefModel" || t.id === "cfgProxyMode") {
             if (t.id === "cfgDefUrl" || t.id === "cfgDefKey" || t.id === "cfgDefModel" || t.id === "cfgProxyMode") onModelsFieldChange();
             else if (t.id === "cfgProxyBase" && S.setProxyBase) S.setProxyBase(t.value.trim());
             return;
@@ -3083,30 +3211,68 @@
       };
     }
 
-    // Bilibili cookie card
-    if ($("#btnToggleBiliCookie")) $("#btnToggleBiliCookie").onclick = () => {
-      const inp = $("#cfgBiliCookie");
-      if (!inp) return;
-      const show = inp.type === "password";
-      inp.type = show ? "text" : "password";
-      $("#btnToggleBiliCookie").textContent = show ? "🙈" : "👁";
-      $("#btnToggleBiliCookie").title = show ? "隐藏 Cookie" : "显示 Cookie";
-    };
-    if ($("#btnSaveBiliCookie")) $("#btnSaveBiliCookie").onclick = () => {
-      const raw = ($("#cfgBiliCookie") && $("#cfgBiliCookie").value.trim()) || "";
-      const norm = S.normalizeBiliCookieInput ? S.normalizeBiliCookieInput(raw) : raw;
-      S.setBiliCookie(norm);
-      const st = $("#biliNavStatus");
-      if (st) { st.className = "pw-cookie-status"; st.textContent = norm ? "💾 已保存到本机浏览器 localStorage（点击「🧪 测试 B 站登录态」验证）" : "已清空（将回退基础 buvid3 Cookie）"; }
-      showLog("💾 B 站 Cookie 已保存", "仅保存在当前浏览器 localStorage，不会写入仓库或发送到服务端日志");
-    };
-    if ($("#btnClearBiliCookie")) $("#btnClearBiliCookie").onclick = () => {
-      if ($("#cfgBiliCookie")) $("#cfgBiliCookie").value = "";
-      S.setBiliCookie("");
-      const st = $("#biliNavStatus");
-      if (st) { st.className = "pw-cookie-status"; st.textContent = "已清空 Cookie（查重时回退基础 buvid3 Cookie）"; }
-    };
+    // Auxiliary helpers & custom download directory
     if ($("#btnTestBiliNav")) $("#btnTestBiliNav").onclick = testBiliNav;
+    if ($("#btnTestHelper")) $("#btnTestHelper").onclick = () => refreshHelperStatus(true);
+    if ($("#btnSaveDownloadDir")) $("#btnSaveDownloadDir").onclick = () => {
+      saveDownloadDirValue($("#cfgDownloadDir") ? $("#cfgDownloadDir").value : "", false);
+    };
+
+    // One-click download & import modal
+    if ($("#btnCloseDlModal")) $("#btnCloseDlModal").onclick = closeDownloadModal;
+    if ($("#btnDlModalSaveDir")) $("#btnDlModalSaveDir").onclick = () => {
+      saveDownloadDirValue($("#dlModalDir") ? $("#dlModalDir").value : "", true);
+    };
+    if ($("#btnDlModalRetry")) $("#btnDlModalRetry").onclick = () => startModalDownload();
+    if ($("#btnDlModalSkipToWb")) $("#btnDlModalSkipToWb").onclick = () => {
+      const cand = dlModalCandidate;
+      closeDownloadModal();
+      switchPage("workbench");
+      if (cand) {
+        createProject({ title: cand.title, source_url: cand.url, channel: cand.channel }).catch(() => {});
+      }
+    };
+    if ($("#btnDlModalPickLocal") && $("#dlModalFileInput")) {
+      $("#btnDlModalPickLocal").onclick = () => $("#dlModalFileInput").click();
+      $("#dlModalFileInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!f) return;
+        const cand = dlModalCandidate || {};
+        const res = await importLocalVideoFile(f, {
+          title: cand.title || undefined,
+          source_url: cand.url || "",
+          channel: cand.channel || "",
+          force_new: true,
+        });
+        if (res && res.ok) {
+          closeDownloadModal();
+          switchPage("workbench");
+        }
+      };
+    }
+    const dlDropZone = $("#dlModalDropZone");
+    if (dlDropZone) {
+      dlDropZone.ondragover = (e) => { e.preventDefault(); dlDropZone.classList.add("dragover"); };
+      dlDropZone.ondragleave = () => dlDropZone.classList.remove("dragover");
+      dlDropZone.ondrop = async (e) => {
+        e.preventDefault();
+        dlDropZone.classList.remove("dragover");
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        const cand = dlModalCandidate || {};
+        const res = await importLocalVideoFile(f, {
+          title: cand.title || undefined,
+          source_url: cand.url || "",
+          channel: cand.channel || "",
+          force_new: true,
+        });
+        if (res && res.ok) {
+          closeDownloadModal();
+          switchPage("workbench");
+        }
+      };
+    }
     if ($("#cfgProxyBase")) $("#cfgProxyBase").onchange = () => { S.setProxyBase && S.setProxyBase($("#cfgProxyBase").value.trim()); };
     if ($("#cfgProxyMode")) $("#cfgProxyMode").onchange = () => {
       state.config.llm = state.config.llm || {};

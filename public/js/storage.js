@@ -1,7 +1,5 @@
-/* VTuber Clip Studio Pure-Web · 本地存储层
- * - localStorage：配置、AI API 槽位、B 站登录 Cookie（仅本机浏览器）、Proxy Base URL、主题
- * - IndexedDB：项目元数据、字幕轴、裁剪缩略图、待应用复核 recheckPending、本地视频缓存/引用
- * 纯原生 JS，无任何构建依赖。
+/* VTuber Clip Studio · 本地存储层
+ * 负责保存配置、AI 接口、下载目录、主题与本地项目数据。
  */
 (function (global) {
   "use strict";
@@ -10,6 +8,7 @@
     config: "vcs_config",
     biliCookie: "vcs_bili_cookie",
     proxyBase: "vcs_proxy_base",
+    downloadDir: "vcs_download_dir",
     theme: "vcs_theme",
     mode: "vcs_mode",
     hideNotice: "vcs_hide_notice_v1",
@@ -21,10 +20,6 @@
   const DB_VERSION = 1;
   const STORES = ["projects", "subs", "crops", "sheets", "recheck", "videos"];
 
-  // ---------------------------------------------------------------------------
-  // Safe localStorage helpers
-  // ---------------------------------------------------------------------------
-  // Non-browser fallback (tests / restricted contexts): in-memory map
   const __memLS = new Map();
 
   function hasLS() {
@@ -81,9 +76,6 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Config (merged with defaults, hard-locking max_duration_sec <= 660)
-  // ---------------------------------------------------------------------------
   function deepMerge(base, override) {
     if (Array.isArray(base)) {
       return Array.isArray(override) ? JSON.parse(JSON.stringify(override)) : JSON.parse(JSON.stringify(base));
@@ -127,12 +119,12 @@
     const fps = Number(merged.scan.scan_fps || 2);
     merged.scan.scan_fps = Math.max(1, Math.min(10, Math.round(fps)));
     merged.subtitles = merged.subtitles || {};
+    merged.download = merged.download || {};
+    if (typeof merged.download.save_dir !== "string") {
+      merged.download.save_dir = getDownloadDir();
+    }
     merged.llm = merged.llm || {};
     merged.llm.default = merged.llm.default || { base_url: "", api_key: "", model: "", proxy_mode: "proxy" };
-    // One-time safe migration (v2): old caches hardcoded vision_ocr="deepseek-v4.1-flash"
-    // and audio_asr="whisper-1" on sub-slots with empty base_url/api_key, which silently
-    // overrode the user's global default model via resolveSlot(). Clear those once so
-    // sub-slots truly follow the global default. Manual per-slot models are preserved.
     if (!merged._slot_def_migrated_v2) {
       const LEGACY_DEFAULTS = ["deepseek-v4.1-flash", "whisper-1"];
       for (const key of ["radar_dedup", "vision_ocr", "audio_asr", "translate", "long_audit", "custom_ai"]) {
@@ -156,6 +148,9 @@
 
   function saveConfig(cfg) {
     const norm = normalizeConfig(cfg);
+    if (norm.download && typeof norm.download.save_dir === "string") {
+      setDownloadDir(norm.download.save_dir);
+    }
     lsSetJSON(LS_KEYS.config, norm);
     return norm;
   }
@@ -178,9 +173,6 @@
     return Boolean(slot.api_key);
   }
 
-  // ---------------------------------------------------------------------------
-  // Bilibili cookie (localStorage only, never written to disk/server logs)
-  // ---------------------------------------------------------------------------
   function getBiliCookie() {
     return String(lsGet(LS_KEYS.biliCookie, "") || "").trim();
   }
@@ -195,14 +187,10 @@
   function normalizeBiliCookieInput(raw) {
     const s = String(raw || "").trim();
     if (!s) return "";
-    // Allow users to paste either a bare SESSDATA value or a full cookie header.
     if (s.includes("=")) return s.replace(/^cookie:\s*/i, "").trim();
     return `SESSDATA=${s}`;
   }
 
-  // ---------------------------------------------------------------------------
-  // Proxy base URL (empty string = same origin)
-  // ---------------------------------------------------------------------------
   function getProxyBase() {
     return String(lsGet(LS_KEYS.proxyBase, "") || "").trim().replace(/\/+$/, "");
   }
@@ -214,9 +202,18 @@
     return v;
   }
 
-  // ---------------------------------------------------------------------------
-  // IndexedDB wrapper with in-memory fallback (for tests / private mode)
-  // ---------------------------------------------------------------------------
+  function getDownloadDir() {
+    return String(lsGet(LS_KEYS.downloadDir, "") || "").trim();
+  }
+
+  function setDownloadDir(dir) {
+    const v = String(dir || "").trim();
+    if (!v) lsRemove(LS_KEYS.downloadDir);
+    else lsSet(LS_KEYS.downloadDir, v);
+    return v;
+  }
+
+  // IndexedDB wrapper with in-memory fallback
   const memStores = {};
   STORES.forEach((s) => { memStores[s] = new Map(); });
   let _dbPromise = null;
@@ -267,7 +264,7 @@
         const tx = db.transaction(store, "readwrite");
         tx.objectStore(store).put(value);
         tx.oncomplete = () => resolve(value);
-        tx.onerror = () => reject(tx.error || new Error("IndexedDB put failed"));
+        tx.onerror = () => reject(tx.error || new Error("本地保存失败"));
       } catch (e) {
         reject(e);
       }
@@ -348,7 +345,6 @@
     }
   }
 
-  // Higher-level project helpers -------------------------------------------------
   async function listProjects() {
     const all = await idbGetAll("projects");
     return all.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
@@ -450,6 +446,7 @@
     resolveSlot, isLLMReady,
     getBiliCookie, setBiliCookie, normalizeBiliCookieInput,
     getProxyBase, setProxyBase,
+    getDownloadDir, setDownloadDir,
     openDB, idbPut, idbGet, idbGetAll, idbDelete, idbClear,
     listProjects, saveProjectMeta, getProjectMeta, deleteProject,
     saveSubs, loadSubs, saveRecheckPending, loadRecheckPending,

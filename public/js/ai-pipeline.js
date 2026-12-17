@@ -1,10 +1,9 @@
-/* VTuber Clip Studio Pure-Web · 纯浏览器 AI 流水线
- * 1) 纯视觉 AI 识字（1:1 继承 engine/llm.py 4 条 Prompt 铁律 + 鲁棒解析）
- * 2) AI 听译（AudioContext/OfflineAudioContext -> 16kHz 单声道 WAV，超 18MB 按时长切片）
- * 3) AI 翻译 & Stage 3.5 全片润色与 5 件套（失败保底不丢已译台词、warnings 标黄）
- * 4) 视觉复核可疑行（IndexedDB 裁图拼 fix_sheet -> 暂存 recheckPending）
- * 5) 雷达语义查重（radar_semantic_dedup）
- * 纯原生 JS，无任何构建依赖。
+/* VTuber Clip Studio · 纯浏览器 AI 流水线
+ * 1) 纯视觉 AI 识字与翻译
+ * 2) AI 语音听译
+ * 3) AI 批量翻译、全片润色与投稿素材 5 件套
+ * 4) 视觉 AI 复核可疑行
+ * 5) 雷达 B 站防撞车语义查重
  */
 (function (global) {
   "use strict";
@@ -35,9 +34,6 @@
     return "heavy";
   }
 
-  // ---------------------------------------------------------------------------
-  // Robust parser: 1:1 port of engine/llm.py::_parse_vision_rows_ex
-  // ---------------------------------------------------------------------------
   function parseVisionRowsEx(content) {
     const parsed = {};
     for (const rawLine of String(content || "").split(/\r?\n/)) {
@@ -83,20 +79,19 @@
         }
       }
       const fontStyle = styleRaw ? normalizeFontStyle(styleRaw) : "heavy";
-      if (jaT) parsed[eid] = [jaT, zhT, fontStyle];
+      if (jaT && !/^(无|空|无字幕|なし|none|-+)$/i.test(jaT)) {
+        parsed[eid] = [jaT, zhT, fontStyle];
+      }
     }
     return parsed;
   }
 
-  // ---------------------------------------------------------------------------
-  // Vision prompts (exact rules inherited from engine/llm.py)
-  // ---------------------------------------------------------------------------
   function buildVisionOcrPrompt(glossaryTxt, origTitle) {
     return (
       `你是专业 VTuber 熟肉字幕 OCR 与翻译师。视频原标题：${origTitle || ""}\n` +
       `必须严格遵守术语表：\n${glossaryTxt}\n\n` +
       "请读取图片中每一行带编号（#数字）的原生日语硬字幕，逐条精准识别日文原文，并翻译成自然流畅的 B 站管人熟肉中文（不要使用斜杠 / 凑字）。\n" +
-      "重要过滤规则：请忽略角色立绘发饰/衣服文字/背景招牌/游戏 UI/频道水印等装饰性文字（例如发卡上的英文词等），只识别并翻译真正的说话字幕。\n" +
+      "重要过滤规则：请忽略角色立绘发饰/衣服文字/背景招牌/游戏 UI/频道水印等装饰性文字（例如发卡上的英文词等），只识别并翻译真正的说话字幕；如果某一行没有说话字幕，直接跳过该编号不要输出。\n" +
       "未知名词/自创昵称规则：遇到词表外的不明专有名词、主播自创可爱自称或圈内造词（如 うみんぐ / Umingu、うみんぎんぐ 等），严禁强行汉字音译或瞎直译（如不要翻成「乌明咕」「积明金咕」），请保留原假名或罗马音。\n" +
       "同时判断每条原文字体风格倾向，在第 4 列输出以下三档之一：" +
       "heavy（粗黑/综艺醒目）、round（圆润/可爱手写）、serif（宋体/衬线严肃）。\n" +
@@ -123,7 +118,7 @@
     return (
       `你是专业 VTuber 熟肉翻译师。原标题：${origTitle || ""}\n` +
       `术语表：\n${glossaryTxt}\n\n` +
-      "注意：输入日文可能来自本地 OCR（偶有错字，或混入角色立绘发饰/衣服文字/游戏 UI/频道水印等非台词杂字，如发卡上的英文词等）。" +
+      "注意：输入日文可能来自 OCR（偶有错字，或混入角色立绘发饰/衣服文字/游戏 UI/频道水印等非台词杂字，如发卡上的英文词等）。" +
       "请结合前后文自动剔除这些非台词杂字并顺手修正明显错别字，只翻译真正的说话字幕，翻成自然接地气的 B 站管人熟肉中文（不要用斜杠 / 凑字）。\n" +
       "未知名词/自创昵称规则：遇到词表外的不明专有名词、主播自创可爱自称或圈内造词（如 うみんぐ / Umingu、うみんぎんぐ 等），严禁强行汉字音译或瞎直译（如不要翻成「乌明咕」「积明金咕」），请保留原假名或罗马音。\n" +
       "严格输出 2 列制表符格式：<id>\\t<中文翻译>，不要多余说明：\n\n" + linesIn
@@ -146,9 +141,6 @@
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Generic chat call through VCSProxy
-  // ---------------------------------------------------------------------------
   function withTimeout(promise, ms, label) {
     const timeoutMs = Number(ms || 0);
     if (!(timeoutMs > 0)) return promise;
@@ -157,7 +149,7 @@
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        reject(new Error(`${label || "请求"}超时（${Math.round(timeoutMs / 1000)}s）`));
+        reject(new Error(`${label || "请求"}超时（${Math.round(timeoutMs / 1000)} 秒）`));
       }, timeoutMs);
       Promise.resolve(promise).then((v) => {
         if (settled) return;
@@ -176,7 +168,7 @@
   async function callChat(slot, messages, opts, logCb) {
     const o = opts || {};
     const P = proxy();
-    if (!P) throw new Error("代理模块未加载");
+    if (!P) throw new Error("网络模块未就绪");
     if (o.ctrl) await o.ctrl.waitIfPaused();
     const onLog = typeof logCb === "function" ? logCb : () => {};
     onLog(`调用模型 ${slot.model}...`);
@@ -199,9 +191,6 @@
     return Boolean(slot.api_key);
   }
 
-  // ---------------------------------------------------------------------------
-  // 1) Vision OCR on contact sheets
-  // ---------------------------------------------------------------------------
   async function visionOcrSheets(opts) {
     const o = opts || {};
     const cfg = o.cfg || {};
@@ -209,7 +198,7 @@
     const slot = o.slot || (S ? S.resolveSlot(cfg, "vision_ocr") : {});
     if (!isReady(slot)) throw new Error("请先在「🔌 AI 与 B 站配置 → ② 视觉看图识字」填写可用的视觉 AI 接口与 API Key");
     const sheets = o.sheets || [];
-    if (!sheets.length) throw new Error("未找到拼图文件，请先执行「① 提取字幕」");
+    if (!sheets.length) throw new Error("未找到抽帧拼图，请先执行「① 提取字幕」");
     const events = o.events || [];
     const glossaryTxt = formatGlossary(cfg);
     const prompt = buildVisionOcrPrompt(glossaryTxt, o.orig_title || "");
@@ -243,30 +232,35 @@
           });
           return parseVisionRowsEx(content);
         } catch (e) {
-          onLog(`⚠️ 拼图 ${sh.name || ""} 识别失败：${e.message}`);
+          onLog(`⚠️ 第 ${start + 1} 批拼图识别失败：${e.message}`);
           return {};
         }
       }));
       for (const r of results) Object.assign(merged, r);
       done += batch.length;
       onProgress({ pct: 60 + (done / sheets.length) * 39, stage: "正在调用视觉 AI 识字翻译", detail: `${done} / ${sheets.length} 张 · 已识别 ${Object.keys(merged).length} 条` });
-      onLog(`视觉扫图进度：${done}/${sheets.length} 张完成（已识别 ${Object.keys(merged).length} 条）`);
+      onLog(`视觉识字进度：${done}/${sheets.length} 张完成（已识别 ${Object.keys(merged).length} 条）`);
     }
 
+    let matchedCount = 0;
     for (const ev of events) {
       const hit = merged[ev.id];
       if (hit) {
         ev.ja = hit[0];
         ev.zh = hit[1];
         ev.font_style = hit[2] || "heavy";
+        matchedCount += 1;
       }
+    }
+    // Drop non-subtitle empty frames when Vision AI successfully recognized lines
+    if (matchedCount > 0 && o.keep_empty !== true) {
+      const kept = events.filter((ev) => String(ev.ja || "").trim() || String(ev.zh || "").trim());
+      kept.forEach((ev, idx) => { ev.id = idx + 1; });
+      return kept;
     }
     return events;
   }
 
-  // ---------------------------------------------------------------------------
-  // 2) Audio ASR: decode to 16kHz mono WAV, slice if > 18MB
-  // ---------------------------------------------------------------------------
   function encodeWav16kMono(float32Data, sampleRate) {
     const sr = sampleRate || 16000;
     const n = float32Data.length;
@@ -298,7 +292,7 @@
   async function decodeTo16kMono(arrayBuffer) {
     const AC = global.AudioContext || global.webkitAudioContext;
     const OAC = global.OfflineAudioContext || global.webkitOfflineAudioContext;
-    if (!AC && !OAC) throw new Error("当前浏览器不支持 AudioContext，无法解码音频");
+    if (!AC && !OAC) throw new Error("当前浏览器不支持音频解码，请更换最新版 Chrome 或 Edge");
     let decoded;
     if (AC) {
       const ac = new AC();
@@ -311,7 +305,7 @@
         try { if (ac.close) ac.close(); } catch (_) {}
       }
     }
-    if (!decoded) throw new Error("音频解码失败");
+    if (!decoded) throw new Error("视频音频解码失败");
     const targetRate = 16000;
     const targetLen = Math.max(1, Math.ceil(decoded.duration * targetRate));
     if (OAC) {
@@ -323,7 +317,6 @@
       const rendered = await oac.startRendering();
       return rendered.getChannelData(0);
     }
-    // Fallback: crude linear resample from first channel
     const srcData = decoded.getChannelData(0);
     const ratio = decoded.sampleRate / targetRate;
     const out = new Float32Array(targetLen);
@@ -342,11 +335,11 @@
     const onLog = typeof o.on_log === "function" ? o.on_log : () => {};
     const ctrl = o.ctrl || null;
 
-    onProgress({ pct: 8, stage: "正在解码并降采样视频音频", detail: "16kHz 单声道 WAV" });
+    onProgress({ pct: 8, stage: "正在提取视频语音", detail: "准备送给 AI 听译" });
     let arrayBuffer = o.audio_array_buffer;
     if (!arrayBuffer) {
       const blob = o.blob || (o.file instanceof Blob ? o.file : null);
-      if (!blob) throw new Error("缺少视频/音频数据");
+      if (!blob) throw new Error("缺少视频或音频文件");
       arrayBuffer = await blob.arrayBuffer();
     }
     const pcm = await decodeTo16kMono(arrayBuffer);
@@ -354,7 +347,7 @@
     const totalSec = pcm.length / sampleRate;
     const bytesPerSec = sampleRate * 2;
     const maxBytes = Number(o.max_bytes || ASR_MAX_BYTES);
-    const chunkSec = Math.max(30, Math.floor(maxBytes / bytesPerSec)); // ~589s at 18MB
+    const chunkSec = Math.max(30, Math.floor(maxBytes / bytesPerSec));
     const chunks = [];
     if (pcm.length * 2 <= maxBytes) {
       chunks.push({ startSec: 0, samples: pcm });
@@ -363,7 +356,7 @@
         chunks.push({ startSec: s / sampleRate, samples: pcm.subarray(s, Math.min(pcm.length, s + chunkSec * sampleRate)) });
       }
     }
-    onLog(`音频解码完成：${totalSec.toFixed(1)}s · 16kHz 单声道 · ${chunks.length} 个分段`);
+    onLog(`语音提取完成：时长 ${totalSec.toFixed(1)} 秒 · 共 ${chunks.length} 段`);
     if (ctrl) await ctrl.waitIfPaused();
 
     const events = [];
@@ -372,7 +365,7 @@
       if (ctrl && ctrl.isCancelled()) break;
       const ch = chunks[ci];
       const wav = encodeWav16kMono(ch.samples, sampleRate);
-      onProgress({ pct: 25 + (ci / chunks.length) * 65, stage: "正在调用 AI 语音听写", detail: `分段 ${ci + 1}/${chunks.length} · ${slot.model}` });
+      onProgress({ pct: 25 + (ci / chunks.length) * 65, stage: "正在调用 AI 语音听写", detail: `第 ${ci + 1}/${chunks.length} 段 · ${slot.model}` });
       const payload = await P.aiTranscribe({
         base_url: slot.base_url,
         api_key: slot.api_key,
@@ -416,16 +409,12 @@
     }
     events.sort((a, b) => a.start - b.start);
     events.forEach((ev, i) => { ev.id = i + 1; });
-    onLog(`听译转录完成：共生成 ${events.length} 条带时间轴台词，可继续点「② AI 翻译 & 自动查错」`);
+    onLog(`听译完成：共生成 ${events.length} 条带时间轴台词，可继续点「② AI 翻译 & 自动查错」`);
     onProgress({ pct: 96, stage: "已整理听译时间轴", detail: `${events.length} 条台词` });
     return events;
   }
 
-  // ---------------------------------------------------------------------------
-  // 3) Batch translation + Stage 3.5 audit & 5-piece delivery pack
-  // ---------------------------------------------------------------------------
   async function translateAndAuditText(events, cfg, origTitle, ctrl, logCb, onProgress, slots) {
-    const P = proxy();
     const S = storage();
     const glossaryTxt = formatGlossary(cfg || {});
     const onLog = typeof logCb === "function" ? logCb : () => {};
@@ -435,8 +424,8 @@
     const needTr = out.filter((e) => String(e.ja || "").trim() && !String(e.zh || "").trim());
     if (needTr.length) {
       const trSlot = (slots && slots.translate) || (S ? S.resolveSlot(cfg, "translate") : {});
-      if (!trSlot.base_url || !trSlot.model) throw new Error("请先在「🔌 AI 与 B 站配置 → ④ 字幕翻译润色」填写 API Base URL 与模型名");
-      onLog(`调用字幕翻译模型 (${trSlot.model}) 翻译 ${needTr.length} 条字幕...`);
+      if (!trSlot.base_url || !trSlot.model) throw new Error("请先在「🔌 AI 与 B 站配置 → ④ 字幕翻译润色」填写接口地址与模型名");
+      onLog(`调用翻译模型 (${trSlot.model}) 翻译 ${needTr.length} 条字幕...`);
       prog({ pct: 2, stage: "正在 AI 翻译字幕", detail: `0 / ${needTr.length} 条` });
       const chunkSize = 30;
       const byId = {};
@@ -466,9 +455,9 @@
 
     if (ctrl) await ctrl.waitIfPaused();
     const auSlot = (slots && slots.long_audit) || (S ? S.resolveSlot(cfg, "long_audit") : {});
-    if (!auSlot.base_url || !auSlot.model) throw new Error("请先在「🔌 AI 与 B 站配置 → ⑤ 全片查错 & 起标题」填写 API Base URL 与模型名");
-    onLog(`调用长文复检模型 (${auSlot.model}) 执行 Stage 3.5 语义通顺补丁 & 起标题...`);
-    prog({ pct: 78, stage: "Stage 3.5 语义通顺润色 & 起标题", detail: `模型：${auSlot.model}` });
+    if (!auSlot.base_url || !auSlot.model) throw new Error("请先在「🔌 AI 与 B 站配置 → ⑤ 全片查错 & 起标题」填写接口地址与模型名");
+    onLog(`调用润色模型 (${auSlot.model}) 执行全片通顺润色与起标题...`);
+    prog({ pct: 78, stage: "全片自动润色 & 起标题", detail: `模型：${auSlot.model}` });
 
     const scriptLines = out
       .filter((e) => e.zh || e.ja)
@@ -490,13 +479,12 @@
     try {
       const raw = await callChat(auSlot, [{ role: "user", content: auditPrompt }], { ctrl, timeout_ms: 90000 }, null);
       const m = String(raw || "").match(/\{[\s\S]*\}/);
-      if (!m) throw new Error("长文复检未返回有效 JSON");
+      if (!m) throw new Error("润色结果格式异常");
       pack = JSON.parse(m[0]);
-      if (!pack || typeof pack !== "object" || Array.isArray(pack)) throw new Error("长文复检返回的 JSON 不是对象");
+      if (!pack || typeof pack !== "object" || Array.isArray(pack)) throw new Error("润色结果格式异常");
     } catch (e) {
-      // Never drop already-translated subtitles just because Stage 3.5 timed out / failed.
-      onLog(`⚠️ Stage 3.5 长文复检失败（${e.name || "Error"}: ${e.message}），已保留全部已翻译台词并跳过自动润色`);
-      baseDelivery.audit_error = `${e.name || "Error"}: ${e.message}`;
+      onLog(`⚠️ 全片润色跳过（${e.message}），已保留全部已翻译台词`);
+      baseDelivery.audit_error = e.message;
       return { events: out, delivery: baseDelivery };
     }
 
@@ -522,7 +510,7 @@
     for (const e of out) {
       e.warning = warnMap[e.id] || "";
     }
-    onLog(`Stage 3.5 语义通顺补丁完成：已自动润色 ${polishedCnt} 条台词，标黄 ${Object.keys(warnMap).length} 条疑似原图错字`);
+    onLog(`全片润色完成：已自动润色 ${polishedCnt} 条台词，标黄 ${Object.keys(warnMap).length} 条疑似错字`);
     return {
       events: out,
       delivery: {
@@ -537,11 +525,7 @@
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // 4) Vision recheck of suspicious/selected rows -> fix_sheet -> pending changes
-  // ---------------------------------------------------------------------------
   function buildFixSheets(cropItems, opts) {
-    // cropItems: [{id, dataUrl}] packed into aspect-preserving numbered sheets
     const o = opts || {};
     const items = (cropItems || []).filter((x) => x && x.dataUrl);
     if (!items.length) return [];
@@ -586,7 +570,7 @@
             ctx.stroke();
           });
           sheets.push({
-            name: `fix_sheet_${String(sheets.length + 1).padStart(2, "0")}.jpg`,
+            name: `复核拼图_${String(sheets.length + 1).padStart(2, "0")}.jpg`,
             dataUrl: canvas.toDataURL("image/jpeg", 0.88),
             count: chunk.length,
           });
@@ -616,7 +600,6 @@
     const orderedIds = Array.from(new Set(targetIds)).filter((id) => byId[id]);
     if (!orderedIds.length) throw new Error("请先勾选要复核的字幕行，或先运行「② AI 翻译 & 自动查错」生成警告行");
 
-    // Gather crops from IndexedDB (or passed-in map)
     const cropItems = [];
     for (const eid of orderedIds) {
       let dataUrl = o.crops && o.crops[eid];
@@ -632,7 +615,7 @@
     const prompt = buildVisionRecheckPrompt(glossaryTxt, o.orig_title || "");
     const onLog = typeof o.on_log === "function" ? o.on_log : () => {};
     const onProgress = typeof o.on_progress === "function" ? o.on_progress : () => {};
-    onLog(`调用视觉 AI (${slot.model}) 定向精修 ${cropItems.length} 条字幕（仅 ${sheets.length} 张图）...`);
+    onLog(`调用视觉 AI (${slot.model}) 定向精修 ${cropItems.length} 条字幕（共 ${sheets.length} 张复核拼图）...`);
     onProgress({ pct: 10, stage: "正在视觉 AI 定向精修可疑行", detail: `0 / ${sheets.length} 张` });
 
     const merged = {};
@@ -658,7 +641,7 @@
           });
           return parseVisionRowsEx(content);
         } catch (e) {
-          onLog(`⚠️ fix_sheet ${sh.name} 复核失败：${e.message}`);
+          onLog(`⚠️ 复核拼图识别失败：${e.message}`);
           return {};
         }
       }));
@@ -691,7 +674,7 @@
     if (S && o.project_id) {
       try { await S.saveRecheckPending(o.project_id, pending); } catch (_) {}
     }
-    onLog(`视觉复核完成：共复核 ${orderedIds.length} 行（修正 ${changes.length} 条），请点「✅ 应用复核结果到字幕轴」确认写入并清除标黄`);
+    onLog(`视觉复核完成：共复核 ${orderedIds.length} 行（修正 ${changes.length} 条），请点「✅ 应用复核结果到字幕轴」确认写入`);
     return pending;
   }
 
@@ -720,15 +703,12 @@
     return { events, applied };
   }
 
-  // ---------------------------------------------------------------------------
-  // 5) Radar semantic dedup (1:1 port of radar_semantic_dedup)
-  // ---------------------------------------------------------------------------
   async function radarSemanticDedup(radarData, cfg, opts) {
     const o = opts || {};
     const S = storage();
     const slot = o.slot || (S ? S.resolveSlot(cfg, "radar_dedup") : {});
     if (!slot.base_url || !slot.model) {
-      throw new Error("请先在「🔌 AI 与 B 站配置 → ① 雷达语义查重」或「全局默认」填写 API Base URL 与模型名");
+      throw new Error("请先在「🔌 AI 与 B 站配置 → ① 雷达语义查重」或「全局默认」填写接口地址与模型名");
     }
     const data = radarData || {};
     const cands = (data.candidates || []).slice(0, 20);
@@ -763,7 +743,7 @@
       `B站近14天熟肉池：\n${JSON.stringify(compactPool)}`;
     const raw = await callChat(slot, [{ role: "user", content: prompt }], { ctrl: o.ctrl, temperature: 0.1 }, o.on_log);
     const m = String(raw || "").match(/\[[\s\S]*\]/);
-    if (!m) throw new Error("语义查重模型未返回有效 JSON 数组");
+    if (!m) throw new Error("语义查重返回格式异常，请稍后重试");
     const rows = JSON.parse(m[0]);
     const byId = {};
     for (const r of rows || []) if (r && r.id) byId[r.id] = r;

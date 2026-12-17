@@ -1,8 +1,6 @@
-/* VTuber Clip Studio Pure-Web · 纯浏览器抽帧与拼图引擎
- * 隐藏 <video> + <canvas> 按 1~10 fps 跳帧采样，Canvas ImageData 像素差分去重合并时间段，
- * 只保留变化代表帧的 ROI 裁图（IndexedDB）并生成编号拼图 sheet_XX（JPEG DataURL）。
- * 同时 1:1 移植 engine/scanner.py 的 mergeDuplicateEvents() 相邻相同/打字机前缀递增句合并逻辑。
- * 纯原生 JS，无任何构建依赖。
+/* VTuber Clip Studio · 纯浏览器抽帧与拼图引擎
+ * 隐藏 <video> + <canvas> 按 1~10 fps 采样，结合像素差分与高对比字幕掩码切分字幕时间段，
+ * 保留每段清晰代表帧裁图并生成编号拼图，再与 mergeDuplicateEvents() 协同去重合并。
  */
 (function (global) {
   "use strict";
@@ -20,7 +18,7 @@
   };
 
   const ROI_PRESET_LABELS = {
-    wide_bottom: "宽屏区",
+    wide_bottom: "底边栏扫",
     center_bottom: "避开游戏UI",
     lower_tight: "贴底窄带",
     avoid_right_avatar: "避开右立绘",
@@ -28,108 +26,28 @@
     multi_track_tall: "多轨高区",
     upper_top: "顶部字幕区",
     shorts_center: "Shorts区",
-    full_frame: "全画面",
+    full_frame: "全屏扫",
     custom: "自定义区",
   };
 
   const BASE_PALETTE = {
-  "YELLOW": [
-    "#FFE45C",
-    "#141414",
-    72,
-    7
-  ],
-  "WHITE": [
-    "#FFFFFF",
-    "#141414",
-    72,
-    7
-  ],
-  "PINK": [
-    "#EE6496",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "CYAN": [
-    "#38BEDC",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "BLUE": [
-    "#3278DC",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "PURPLE": [
-    "#8C5AD8",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "GREEN": [
-    "#18C028",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "ORANGE": [
-    "#F07810",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "RED": [
-    "#D81818",
-    "#FFFFFF",
-    76,
-    7
-  ],
-  "DARK": [
-    "#525A6E",
-    "#FFFFFF",
-    74,
-    7
-  ],
-  "BLK_WHT": [
-    "#1E1E1E",
-    "#FFFFFF",
-    76,
-    7
-  ],
-  "RED_EMP": [
-    "#D81818",
-    "#FFFFFF",
-    88,
-    8
-  ],
-  "RED_YEL_EMP": [
-    "#D81818",
-    "#FFE020",
-    86,
-    8
-  ],
-  "YEL_RED_EMP": [
-    "#FFC800",
-    "#D81818",
-    86,
-    8
-  ],
-  "YBIG": [
-    "#FFE45C",
-    "#141414",
-    86,
-    8
-  ],
-  "WBIG": [
-    "#FFFFFF",
-    "#141414",
-    86,
-    8
-  ]
-};
+    "YELLOW": ["#FFE45C", "#141414", 72, 7],
+    "WHITE": ["#FFFFFF", "#141414", 72, 7],
+    "PINK": ["#EE6496", "#FFFFFF", 74, 7],
+    "CYAN": ["#38BEDC", "#FFFFFF", 74, 7],
+    "BLUE": ["#3278DC", "#FFFFFF", 74, 7],
+    "PURPLE": ["#8C5AD8", "#FFFFFF", 74, 7],
+    "GREEN": ["#18C028", "#FFFFFF", 74, 7],
+    "ORANGE": ["#F07810", "#FFFFFF", 74, 7],
+    "RED": ["#D81818", "#FFFFFF", 76, 7],
+    "DARK": ["#525A6E", "#FFFFFF", 74, 7],
+    "BLK_WHT": ["#1E1E1E", "#FFFFFF", 76, 7],
+    "RED_EMP": ["#D81818", "#FFFFFF", 88, 8],
+    "RED_YEL_EMP": ["#D81818", "#FFE020", 86, 8],
+    "YEL_RED_EMP": ["#FFC800", "#D81818", 86, 8],
+    "YBIG": ["#FFE45C", "#141414", 86, 8],
+    "WBIG": ["#FFFFFF", "#141414", 86, 8],
+  };
 
   const MAX_ROI_ZONES = 6;
 
@@ -188,70 +106,207 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Pixel helpers
+  // Pixel & subtitle-stroke change helpers
   // ---------------------------------------------------------------------------
   function pixelDiffRatio(a, b) {
     if (!a || !b || a.length !== b.length) return 1;
-    const step = 4; // sample RGBA every pixel; cheap enough at downscaled ROI resolution
     let changed = 0, total = 0;
-    for (let i = 0; i < a.length; i += step) {
+    for (let i = 0; i < a.length; i += 4) {
       const dr = Math.abs(a[i] - b[i]);
       const dg = Math.abs(a[i + 1] - b[i + 1]);
       const db = Math.abs(a[i + 2] - b[i + 2]);
       total += 1;
-      if (dr + dg + db > 72) changed += 1;
+      if (dr + dg + db > 60) changed += 1;
     }
     return total ? changed / total : 0;
   }
 
-  function rgbToHsv(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    const d = mx - mn;
-    let h = 0;
-    if (d !== 0) {
-      if (mx === r) h = ((g - b) / d) % 6;
-      else if (mx === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h *= 60;
-      if (h < 0) h += 360;
-    }
-    const s = mx === 0 ? 0 : d / mx;
-    const v = mx;
-    return [h, s, v];
-  }
-
-  function classifyColorFromData(data) {
-    if (!data || data.length < 4) return "WHITE";
-    let colored = 0, total = 0, darkCnt = 0;
-    const hueBins = new Array(6).fill(0); // red, orange, yellow, green, cyan, blue/purple/pink
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3];
-      if (a < 16) continue;
-      const [h, s, v] = rgbToHsv(data[i], data[i + 1], data[i + 2]);
-      total += 1;
-      if (v < 0.35) darkCnt += 1;
-      if (s > 0.22 && v > 0.35) {
-        colored += 1;
-        if (h <= 20 || h >= 340) hueBins[0] += 1;
-        else if (h <= 45) hueBins[1] += 1;
-        else if (h <= 70) hueBins[2] += 1;
-        else if (h <= 160) hueBins[3] += 1;
-        else if (h <= 200) hueBins[4] += 1;
-        else hueBins[5] += 1;
+  /**
+   * Separable 2D binary dilation (Chebyshev radius r, O(w*h)).
+   * Approximates OpenCV cv2.dilate(bin, k9) cleanly at any downsampled resolution.
+   */
+  function dilateBinary(src, w, h, r) {
+    const rad = Math.max(1, r | 0);
+    const tmp = new Uint8Array(w * h);
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let run = 0;
+      for (let x = 0; x < Math.min(w, rad + 1); x++) run += src[row + x];
+      for (let x = 0; x < w; x++) {
+        if (x + rad < w && x > 0) run += src[row + x + rad];
+        if (x - rad - 1 >= 0) run -= src[row + x - rad - 1];
+        tmp[row + x] = run > 0 ? 1 : 0;
       }
     }
-    if (!total) return "WHITE";
-    if (darkCnt / total > 0.55) return "DARK";
-    if (colored / total < 0.28) return "WHITE";
-    const names = ["RED", "ORANGE", "YELLOW", "GREEN", "CYAN", "BLUE"];
-    let best = 0;
-    for (let i = 1; i < hueBins.length; i++) if (hueBins[i] > hueBins[best]) best = i;
-    return names[best];
+    for (let x = 0; x < w; x++) {
+      let run = 0;
+      for (let y = 0; y < Math.min(h, rad + 1); y++) run += tmp[y * w + x];
+      for (let y = 0; y < h; y++) {
+        if (y + rad < h && y > 0) run += tmp[(y + rad) * w + x];
+        if (y - rad - 1 >= 0) run -= tmp[(y - rad - 1) * w + x];
+        out[y * w + x] = run > 0 ? 1 : 0;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 3x3 morphological noise removal (keeps pixels with >= 2 neighbors in 3x3, matching cv2 MORPH_OPEN at downsampled scale).
+   */
+  function denoiseBinary(src, w, h) {
+    const out = new Uint8Array(w * h);
+    for (let y = 1; y < h - 1; y++) {
+      const r0 = (y - 1) * w, r1 = y * w, r2 = (y + 1) * w;
+      for (let x = 1; x < w - 1; x++) {
+        if (!src[r1 + x]) continue;
+        const cnt =
+          src[r0 + x - 1] + src[r0 + x] + src[r0 + x + 1] +
+          src[r1 + x - 1] +               src[r1 + x + 1] +
+          src[r2 + x - 1] + src[r2 + x] + src[r2 + x + 1];
+        if (cnt >= 2) out[r1 + x] = 1;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Exact port of local GPU edition engine/scanner.py `extract_mask(roi_bgr, mode)` + `classify_color`.
+   * Isolates outlined hardsub text pixels (dark-outlined bright/colored text & white-outlined colored/dark text),
+   * ignoring plain moving backgrounds without subtitle strokes.
+   */
+  function extractTextMask(data, w, h, scanMode, origW) {
+    const total = Math.max(1, w * h);
+    const mask = new Uint8Array(total);
+    if (!data || data.length < total * 4) {
+      return { mask, px: 0, fgCount: 0, edgeCount: 0, topPx: 0, botPx: 0, total, color: "WHITE", bboxLocal: null };
+    }
+    const mode = String(scanMode || "auto");
+    const H = new Uint8Array(total); // OpenCV scale 0..179
+    const S = new Uint8Array(total); // 0..255
+    const V = new Uint8Array(total); // 0..255
+
+    const wantDark = mode === "auto" || mode === "dark_outline";
+    const wantWhite = mode === "auto" || mode === "white_outline";
+    const darkSeed = wantDark ? new Uint8Array(total) : null;
+    const whiteSeed = wantWhite ? new Uint8Array(total) : null;
+
+    for (let idx = 0; idx < total; idx++) {
+      const p = idx * 4;
+      const r = data[p], g = data[p + 1], b = data[p + 2];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const diff = mx - mn;
+      const v = mx;
+      const s = mx > 0 ? ((diff * 255) / mx) | 0 : 0;
+      let hv = 0;
+      if (diff > 0) {
+        if (mx === r) hv = 30 * ((g - b) / diff);
+        else if (mx === g) hv = 60 + 30 * ((b - r) / diff);
+        else hv = 120 + 30 * ((r - g) / diff);
+        if (hv < 0) hv += 180;
+      }
+      H[idx] = hv | 0;
+      S[idx] = s;
+      V[idx] = v;
+      if (darkSeed && v < 58) darkSeed[idx] = 1;
+      if (whiteSeed && v > 225 && s < 38) whiteSeed[idx] = 1;
+    }
+
+    // Scale 9x9 (radius 4) kernel at native resolution down to working canvas width
+    const scaleRatio = origW && origW > 0 ? (w / origW) : 0.25;
+    const dilR = Math.max(1, Math.min(4, Math.round(4 * scaleRatio)));
+    const nearDark = darkSeed ? dilateBinary(darkSeed, w, h, dilR) : null;
+    const nearWhite = whiteSeed ? dilateBinary(whiteSeed, w, h, dilR) : null;
+
+    const rawFill = new Uint8Array(total);
+    for (let idx = 0; idx < total; idx++) {
+      const s = S[idx], v = V[idx];
+      let hit = 0;
+      if (nearDark && nearDark[idx] && (v > 185 || (s > 110 && v > 130))) hit = 1;
+      if (!hit && nearWhite && nearWhite[idx] && ((s > 45 && v > 75) || v < 95)) hit = 1;
+      rawFill[idx] = hit;
+    }
+
+    const clean = (w >= 40 && h >= 20) ? denoiseBinary(rawFill, w, h) : rawFill;
+    let px = 0, topPx = 0, botPx = 0;
+    let minX = w, maxX = -1, minY = h, maxY = -1;
+    let darkVCount = 0, satCount = 0;
+    const satHues = [];
+    const midY = h >> 1;
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = row + x;
+        if (!clean[idx]) continue;
+        mask[idx] = 1;
+        px += 1;
+        if (y < midY) topPx += 1;
+        else botPx += 1;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (V[idx] < 90) darkVCount += 1;
+        if (S[idx] > 55) {
+          satCount += 1;
+          satHues.push(H[idx]);
+        }
+      }
+    }
+
+    // Exact port of local GPU `classify_color(fill_mask, hsv)`
+    let color = "WHITE";
+    if (px >= Math.max(10, Math.round(total * 0.0002))) {
+      if (darkVCount / px > 0.55) {
+        color = "DARK";
+      } else if (satCount / px < 0.28 || !satHues.length) {
+        color = "WHITE";
+      } else {
+        satHues.sort((a, b) => a - b);
+        const medH = satHues[satHues.length >> 1];
+        if (medH <= 10 || medH >= 168) color = "RED";
+        else if (medH <= 20) color = "ORANGE";
+        else if (medH <= 42) color = "YELLOW";
+        else if (medH <= 85) color = "GREEN";
+        else if (medH <= 105) color = "CYAN";
+        else if (medH <= 135) color = "BLUE";
+        else if (medH <= 155) color = "PURPLE";
+        else color = "PINK";
+      }
+    }
+
+    const bboxLocal = maxX >= minX && maxY >= minY ? [minX, minY, maxX + 1, maxY + 1] : null;
+    return { mask, px, fgCount: px, edgeCount: px, topPx, botPx, total, color, bboxLocal };
+  }
+
+  function computeMaskIoU(maskA, maskB) {
+    if (!maskA || !maskB || maskA.length !== maskB.length) return 0;
+    let inter = 0, uni = 0;
+    for (let i = 0; i < maskA.length; i++) {
+      const a = maskA[i], b = maskB[i];
+      if (a && b) { inter += 1; uni += 1; }
+      else if (a || b) { uni += 1; }
+    }
+    return uni > 0 ? inter / uni : 0;
+  }
+
+  function computeFrameChange(prevData, prevMaskObj, curData, curMaskObj) {
+    const rawDiff = pixelDiffRatio(prevData, curData);
+    const iou = (prevMaskObj && curMaskObj) ? computeMaskIoU(prevMaskObj.mask, curMaskObj.mask) : 0;
+    return { rawDiff, iou, maskXorRatio: 1 - iou };
+  }
+
+  function classifyColorFromData(data, w, h) {
+    if (!data || !data.length) return "WHITE";
+    const ww = w || Math.max(1, Math.round(Math.sqrt(data.length / 4)));
+    const hh = h || Math.max(1, Math.floor((data.length / 4) / ww));
+    return extractTextMask(data, ww, hh, "auto", 1760).color;
   }
 
   // ---------------------------------------------------------------------------
-  // mergeDuplicateEvents: 1:1 port of engine/scanner.py::merge_duplicate_events
+  // mergeDuplicateEvents: merge adjacent identical / typewriter-prefix subtitles
   // ---------------------------------------------------------------------------
   function normMergeText(t) {
     return String(t || "").trim().replace(/[\s・….。、！？!?ー～~]+/g, "");
@@ -352,11 +407,19 @@
   }
 
   function seekVideo(video, t) {
+    const dur = Number(video.duration || 0);
+    const maxT = dur > 0.05 ? dur - 0.02 : Math.max(0.001, t);
+    const targetT = Math.min(Math.max(0.001, Number(t || 0)), maxT);
+    if (Math.abs(Number(video.currentTime || 0) - targetT) < 0.002 && Number(video.readyState || 0) >= 2) {
+      return Promise.resolve();
+    }
     return new Promise((resolve, reject) => {
       let done = false;
+      const timer = setTimeout(() => finish(false), 6000);
       const finish = (ok) => {
         if (done) return;
         done = true;
+        clearTimeout(timer);
         video.removeEventListener("seeked", onSeeked);
         video.removeEventListener("error", onErr);
         if (ok) resolve(); else reject(new Error("视频跳帧失败"));
@@ -365,8 +428,7 @@
       const onErr = () => finish(false);
       video.addEventListener("seeked", onSeeked, { once: true });
       video.addEventListener("error", onErr, { once: true });
-      try { video.currentTime = Math.max(0.001, t); } catch (_) { finish(false); }
-      setTimeout(() => finish(false), 6000);
+      try { video.currentTime = targetT; } catch (_) { finish(false); }
     });
   }
 
@@ -399,7 +461,6 @@
   function buildContactSheets(events, crops, opts) {
     const o = opts || {};
     if (!crops || !crops.length) return [];
-    // crops: array of HTMLCanvasElement (same aspect as first)
     const first = crops[0];
     const aspect = Math.max(1.0, first.width / Math.max(1, first.height));
     const rowW = 1400;
@@ -457,10 +518,16 @@
 
     const scanFps = Math.max(1, Math.min(10, Number(scanCfg.scan_fps || 2)));
     const minSubDur = Math.max(0.08, Number(scanCfg.min_sub_duration || 0.25));
-    const diffThr = scanCfg.diff_threshold === undefined ? 0.035 : Number(scanCfg.diff_threshold);
+    const diffThr = scanCfg.diff_threshold === undefined ? 0.035 : Math.max(0.005, Math.min(0.25, Number(scanCfg.diff_threshold)));
+    const scanMode = String(scanCfg.scan_mode || "auto");
+    const skipBlank = scanCfg.skip_blank !== false && scanCfg.ocr_mode !== "scan_only";
+    const maxSegDur = Math.max(3.0, Number(scanCfg.max_seg_duration || 8.0));
     const dt = 1 / scanFps;
+    // Mask XOR threshold tracks diffThr so sensitivity preset / threshold slider work seamlessly
+    const maskXorThr = Math.max(0.16, Math.min(0.48, diffThr * 7.5));
 
     const video = o.video_element || await loadHiddenVideo(src);
+    try { if (video.pause) video.pause(); } catch (_) {}
     const w = video.videoWidth || 1920;
     const h = video.videoHeight || 1080;
     const duration = Number(video.duration || 0);
@@ -473,8 +540,6 @@
     const events = [];
     const crops = [];
     const curList = new Array(roiBoxes.length).fill(null);
-    const prevDataList = new Array(roiBoxes.length).fill(null);
-    const prevTList = new Array(roiBoxes.length).fill(-99);
     const store = o.storage || global.VCSStorage;
     if (o.clear_old !== false && store) {
       try { await store.clearCrops(projectId); await store.clearSheets(projectId); } catch (_) {}
@@ -492,12 +557,53 @@
       return saved;
     };
 
+    // Align segmentation thresholds directly with local GPU edition (engine/scanner.py):
+    // default diff_threshold=0.035 -> iouThr=0.70; lower diff_threshold -> higher IoU sensitivity
+    const iouThr = Math.max(0.55, Math.min(0.84, 0.70 + (0.035 - diffThr) * 3.0));
+    const gapTol = Math.max(0.45, dt * 2.2);
+
+    const maskBboxTo1080 = (maskObj, box, diffW, diffH) => {
+      if (!maskObj || !maskObj.bboxLocal) return null;
+      const [rx0, rx1, ry0, ry1] = box;
+      const [mx0, my0, mx1, my1] = maskObj.bboxLocal;
+      const rw = Math.max(1, rx1 - rx0), rh = Math.max(1, ry1 - ry0);
+      return frameBboxTo1080(
+        rx0 + (mx0 * rw) / diffW,
+        ry0 + (my0 * rh) / diffH,
+        rx0 + (mx1 * rw) / diffW,
+        ry0 + (my1 * rh) / diffH,
+        w, h
+      );
+    };
+
+    const startNewSegment = (zi, t, box, maskObj, diffW, diffH) => {
+      const [rx0, rx1, ry0, ry1] = box;
+      const twoLineThr = Math.max(6, Math.round(maskObj.total * 0.00048));
+      const isTwoLine = maskObj.topPx > twoLineThr && maskObj.botPx > twoLineThr;
+      curList[zi] = {
+        start: t,
+        end: Math.min(duration, t + dt),
+        frames: 1,
+        mask: maskObj.mask,
+        bestPx: maskObj.px,
+        bestCrop: makeCrop(box),
+        colors: [maskObj.color || "WHITE"],
+        twoLineVotes: isTwoLine ? 1 : 0,
+        bbox: maskBboxTo1080(maskObj, box, diffW, diffH) || frameBboxTo1080(rx0, ry0, rx1, ry1, w, h),
+      };
+    };
+
     const finalizeCur = async (zi) => {
       const cur = curList[zi];
       if (!cur) return;
-      if (cur.end - cur.start >= Math.max(0.12, Math.min(minSubDur, dt * 0.9))) {
+      curList[zi] = null;
+      const segDur = cur.end - cur.start;
+      const keepFloor = Math.max(0.12, Math.min(minSubDur, dt * 0.9));
+      if (segDur >= keepFloor) {
         const id = events.length + 1;
-        const color = cur.colors.sort((a, b) => cur.colors.filter((x) => x === b).length - cur.colors.filter((x) => x === a).length)[0] || "WHITE";
+        const color = cur.colors.length
+          ? cur.colors.slice().sort((a, b) => cur.colors.filter((x) => x === b).length - cur.colors.filter((x) => x === a).length)[0]
+          : "WHITE";
         const lines = cur.twoLineVotes >= Math.max(1, Math.floor(cur.frames / 3)) ? 2 : 1;
         let evBbox = cur.bbox;
         if (!validBbox(evBbox)) {
@@ -517,23 +623,17 @@
           zh: "",
           warning: "",
         });
-        // Save per-row crop (already an independent canvas)
         crops.push(cur.bestCrop);
         if (store && o.persist_crops !== false) {
           try { await store.saveCrop(projectId, id, cur.bestCrop.toDataURL("image/jpeg", 0.88)); } catch (_) {}
         }
       }
-      curList[zi] = null;
-      prevDataList[zi] = null;
-      prevTList[zi] = -99;
     };
 
-    const midYs = roiBoxes.map((b) => Math.floor((b[3] - b[2]) / 2));
     let sampled = 0;
     let lastProgTs = 0;
-    onLog(`开始 ${scanFps.toFixed(1)}fps 抽帧：${w}x${h} · 时长 ${duration.toFixed(1)}s · ${roiBoxes.length} 个扫描区`);
+    onLog(`开始 ${scanFps.toFixed(1)} 帧/秒 扫描：${w}x${h} · 时长 ${duration.toFixed(1)} 秒 · ${roiBoxes.length} 个文字扫描区`);
 
-    // Sample loop
     for (let t = 0; t < duration; t += dt) {
       if (ctrl.isCancelled()) break;
       await ctrl.waitIfPaused();
@@ -546,87 +646,56 @@
         const box = roiBoxes[zi];
         const [rx0, rx1, ry0, ry1] = box;
         const rw = Math.max(1, rx1 - rx0), rh = Math.max(1, ry1 - ry0);
-        // Downscale ROI to max 640 wide for fast pixel diff
-        const diffW = Math.min(640, rw);
+        const diffW = Math.min(480, rw);
         const diffH = Math.max(1, Math.round(rh * diffW / rw));
         if (work.width !== diffW || work.height !== diffH) { work.width = diffW; work.height = diffH; }
         ctx.drawImage(video, rx0, ry0, rw, rh, 0, 0, diffW, diffH);
-        let frameData;
+        let frameData = null;
         try { frameData = ctx.getImageData(0, 0, diffW, diffH).data; } catch (_) { frameData = null; }
+        if (!frameData) continue;
 
-        // Diff against previous sample in this zone; skip if almost unchanged (keep segment open).
-        const prevT = prevTList[zi];
-        if (frameData && prevDataList[zi]) {
-          const ratio = pixelDiffRatio(prevDataList[zi], frameData);
-          const gapTol = Math.max(0.45, dt * 2.2);
-          if (ratio < diffThr && (t - prevT) <= gapTol) {
-            const cur = curList[zi];
-            if (cur) {
-              cur.end = t + dt;
-              cur.frames += 1;
-              // Keep larger-motion frame as representative
-              if (ratio > cur.bestDiff) {
-                cur.bestDiff = ratio;
-                cur.bestCrop = makeCrop(box);
-                cur.color = classifyColorFromData(frameData);
-              }
-            }
-            prevDataList[zi] = frameData;
-            prevTList[zi] = t + dt;
-            continue;
-          }
+        const maskObj = extractTextMask(frameData, diffW, diffH, scanMode, rw);
+        // Local GPU uses px < 420 on 1760x305 (~0.078% of ROI area); scale proportionally
+        const minPx = Math.max(12, Math.round(diffW * diffH * 0.00078));
+        if (skipBlank && maskObj.px < minPx) {
+          if (curList[zi]) await finalizeCur(zi);
+          continue;
         }
 
-        // Changed frame: either extend current segment or start a new one
         const cur = curList[zi];
-        if (cur && (t - cur.end) <= Math.max(0.45, dt * 2.2)) {
-          // Continuous movement within same subtitle appearance: keep extending
-          cur.end = t + dt;
+        if (!cur) {
+          startNewSegment(zi, t, box, maskObj, diffW, diffH);
+          continue;
+        }
+
+        const iou = computeMaskIoU(cur.mask, maskObj.mask);
+        if (iou >= iouThr && (t - cur.end) <= gapTol) {
+          // Same subtitle still on screen: extend segment & keep sharpest/fullest crop
+          cur.end = Math.min(duration, t + dt);
           cur.frames += 1;
-          cur.bestDiff = Math.max(cur.bestDiff, 1.0);
+          const twoLineThr = Math.max(6, Math.round(maskObj.total * 0.00048));
+          if (maskObj.topPx > twoLineThr && maskObj.botPx > twoLineThr) cur.twoLineVotes += 1;
+          if (cur.colors.length < 60) cur.colors.push(maskObj.color || "WHITE");
+          const curBb = maskBboxTo1080(maskObj, box, diffW, diffH);
+          if (bboxArea(curBb) >= bboxArea(cur.bbox)) cur.bbox = curBb;
+          if (maskObj.px > cur.bestPx) {
+            cur.bestPx = maskObj.px;
+            cur.bestCrop = makeCrop(box);
+            cur.mask = maskObj.mask;
+          }
         } else {
+          // Subtitle changed: immediately cut previous segment and start a new one
           await finalizeCur(zi);
           if (ctrl.isCancelled()) break;
-          curList[zi] = {
-            start: t,
-            end: t + dt,
-            frames: 1,
-            colors: [],
-            twoLineVotes: 0,
-            bestDiff: 0,
-            bestCrop: makeCrop(box),
-            bbox: frameBboxTo1080(rx0, ry0, rx1, ry1, w, h),
-          };
-          // Estimate two-line via upper/lower band brightness heuristics
-          if (frameData) {
-            const mid = Math.floor(diffH / 2);
-            let topBright = 0, botBright = 0;
-            for (let y = 0; y < diffH; y++) {
-              for (let x = 0; x < diffW; x++) {
-                const i = (y * diffW + x) * 4;
-                const lum = (frameData[i] * 0.299 + frameData[i + 1] * 0.587 + frameData[i + 2] * 0.114) / 255;
-                if (lum > 0.72) { if (y < mid) topBright += 1; else botBright += 1; }
-              }
-            }
-            const totalPx = diffW * diffH;
-            if (topBright > totalPx * 0.02 && botBright > totalPx * 0.02) curList[zi].twoLineVotes = 1;
-          }
+          startNewSegment(zi, t, box, maskObj, diffW, diffH);
         }
-        // Update color & bbox from changed frame
-        if (frameData) {
-          const c = curList[zi];
-          const col = classifyColorFromData(frameData);
-          if (c && c.colors.length < 60) c.colors.push(col);
-        }
-        prevDataList[zi] = frameData;
-        prevTList[zi] = t + dt;
       }
 
       const now = Date.now();
-      if (now - lastProgTs >= 350 || sampled === expectedSamples) {
+      if (now - lastProgTs >= 300 || sampled === expectedSamples) {
         lastProgTs = now;
-        const pct = Math.min(85, 2 + (sampled / expectedSamples) * 83);
-        onProgress({ pct, stage: "正在抽帧扫描字幕区域", detail: `${sampled} / ~${expectedSamples} 帧 · 已检出 ${events.length} 条` });
+        const pct = Math.min(58, 2 + (sampled / expectedSamples) * 56);
+        onProgress({ pct, stage: "正在抽帧扫描文字区域", detail: `${sampled} / ~${expectedSamples} 帧 · 已切出 ${events.length} 段` });
       }
     }
 
@@ -642,7 +711,6 @@
       return { cancelled: true, duration, width: w, height: h, sampled, events: [], sheets: [], count: 0 };
     }
 
-    // Sort by start time if multi-zone
     if (roiBoxes.length > 1 && events.length) {
       const paired = events.map((ev, i) => ({ ev, crop: crops[i] })).sort((a, b) => (a.ev.start - b.ev.start) || (a.ev.zone - b.ev.zone));
       events.length = 0;
@@ -650,14 +718,14 @@
       paired.forEach((p, i) => { p.ev.id = i + 1; events.push(p.ev); crops.push(p.crop); });
     }
 
-    onProgress({ pct: 88, stage: "正在生成字幕编号拼图", detail: `${events.length} 条 · 0 张` });
+    onProgress({ pct: 59, stage: "正在生成字幕编号拼图", detail: `${events.length} 段候选` });
     const sheets = buildContactSheets(events, crops, { encode: o.encode_canvas, makeCanvas: o.makeCanvas, max_rows: scanCfg.sheet_rows || 25 });
     if (store && o.persist_sheets !== false) {
       for (const sh of sheets) {
         try { await store.saveSheet(projectId, sh.name, sh.dataUrl); } catch (_) {}
       }
     }
-    onProgress({ pct: 99, stage: "抽帧与拼图完成", detail: `共 ${events.length} 条候选 · ${sheets.length} 张拼图` });
+    onProgress({ pct: 60, stage: "抽帧与拼图完成", detail: `共 ${events.length} 段候选 · ${sheets.length} 张拼图` });
     return {
       cancelled: false,
       duration: Math.round(duration * 100) / 100,
@@ -681,6 +749,8 @@
     resolveRois,
     frameBboxTo1080,
     pixelDiffRatio,
+    extractTextMask,
+    computeFrameChange,
     classifyColorFromData,
     mergeDuplicateEvents,
     normMergeText,

@@ -283,7 +283,8 @@ def run_compress(job_id, video, ass):
     if not ffmpeg:
         job.update(status="error", message="没检测到 FFmpeg，请先安装后重启助手")
         return
-    out = COMPRESS_WORKDIR / (Path(video).stem + "_zh.mp4")
+    out = get_download_dir() / (Path(video).stem + "_zh.mp4")
+    out.parent.mkdir(parents=True, exist_ok=True)
     duration = 0
     try:
         probe = subprocess.run([ffmpeg, "-i", str(video)], capture_output=True, text=True, timeout=30).stderr
@@ -416,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
             job = COMPRESS_JOBS.get(job_id)
             if not job:
                 return self._send_json(404, {"ok": False, "message": "压制任务不存在"})
-            return self._send_json(200, {"ok": True, **{k: v for k, v in job.items() if k != "output"}})
+            return self._send_json(200, {"ok": True, **job, "output_path": job.get("output", "")})
 
         if path == "/compress/download":
             if not self._origin_ok():
@@ -518,6 +519,20 @@ class Handler(BaseHTTPRequestHandler):
                 "job_id": job_id,
                 "download_dir": str(target_dir),
             })
+
+        if path == "/reveal":
+            target = Path(str(data.get("path") or ""))
+            folder = target.parent if target.suffix else target
+            if folder.is_dir():
+                try:
+                    if os.name == "nt":
+                        os.startfile(str(folder))
+                    else:
+                        subprocess.Popen(["xdg-open", str(folder)])
+                except Exception:
+                    pass
+                return self._send_json(200, {"ok": True})
+            return self._send_json(400, {"ok": False, "message": "文件夹不存在"})
 
         if path == "/compress/start":
             video, ass = str(data.get("video") or ""), str(data.get("ass") or "")

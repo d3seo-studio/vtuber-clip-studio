@@ -2961,7 +2961,13 @@
             localStorage.removeItem("vcs_compress_job");
             setCompressProgress(100, "✅ 压制完成！");
             const dl = $("#btnCompressDownload");
-            if (dl) { dl.href = P.compressDownloadUrl(jobId); dl.classList.remove("hidden"); }
+            if (dl) {
+              dl.textContent = "📁 打开成品所在文件夹";
+              dl.href = "#";
+              dl.classList.remove("hidden");
+              dl.onclick = (e) => { e.preventDefault(); if (P.openLocalFolder) P.openLocalFolder(st.output_path || ""); };
+            }
+            if (st.output_path) setCompressProgress(100, "✅ 压制完成！成品已保存到：" + st.output_path);
             if ($("#btnStartCompress")) $("#btnStartCompress").disabled = false;
             return;
           }

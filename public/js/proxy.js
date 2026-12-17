@@ -426,6 +426,14 @@
     return res.json();
   }
 
+  async function openLocalFolder(path) {
+    const res = await fetch(`${DOWNLOAD_HELPER_BASE}/reveal`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    return res.json().catch(() => ({}));
+  }
+
   function compressDownloadUrl(jobId) {
     return `${DOWNLOAD_HELPER_BASE}/compress/download?id=${encodeURIComponent(jobId)}`;
   }
@@ -489,6 +497,7 @@
     compressStart,
     compressStatus,
     compressDownloadUrl,
+    openLocalFolder,
     downloadHelperFetchFile,
   };
 

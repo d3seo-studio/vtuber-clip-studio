@@ -2978,6 +2978,21 @@
     }
     async function openCompressModal() {
       const m = $("#compressModal"); if (m) m.classList.remove("hidden");
+      // 自动带入工作台当前原视频 + 当前字幕生成的 .ass，不用再拖
+      if (state.currentVideoBlob && !compressVideoFile) {
+        const base = ((state.currentMeta && state.currentMeta.title) || state.currentPid || "video").replace(/[\\/:*?"<>|]+/g, "_");
+        compressVideoFile = new File([state.currentVideoBlob], base + ".mp4", { type: state.currentVideoBlob.type || "video/mp4" });
+        if ($("#compressVideoName")) $("#compressVideoName").textContent = "✅ 已自动带入工作台原视频：" + compressVideoFile.name;
+      }
+      if (state.currentSubs && state.currentSubs.length && !compressAssFile) {
+        const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+        const content = A.buildAssContent(state.currentSubs, subCfg, (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio");
+        compressAssFile = new File(["\ufeff" + content], ((state.currentPid || "subtitles") + ".ass"), { type: "text/plain" });
+        if ($("#compressAssName")) $("#compressAssName").textContent = `✅ 已自动生成字幕（${state.currentSubs.length} 条）`;
+      }
+      refreshCompressBtn();
+      if (compressVideoFile && $("#compressVideoName") && !$("#compressVideoName").textContent) $("#compressVideoName").textContent = compressVideoFile.name;
+      if (compressAssFile && $("#compressAssName") && !$("#compressAssName").textContent) $("#compressAssName").textContent = compressAssFile.name;
       const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
       const el = $("#compressHelperStatus");
       if (el) el.textContent = ping && ping.ok

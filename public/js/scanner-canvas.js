@@ -501,7 +501,21 @@
   // mergeDuplicateEvents: merge adjacent identical / typewriter-prefix subtitles
   // ---------------------------------------------------------------------------
   function normMergeText(t) {
-    return String(t || "").trim().replace(/[\s・….。、！？!?ー～~]+/g, "");
+    return String(t || "").replace(/\\N/gi, "").trim().toLowerCase().replace(/[\s・….。、！？!?ー～~「」『』【】()（）"'‘’“”,.:;·\-—]+/g, "");
+  }
+
+  function textDiceSim(a, b) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    const counts = new Map();
+    for (let i = 0; i < a.length - 1; i++) { const bg = a.slice(i, i + 2); counts.set(bg, (counts.get(bg) || 0) + 1); }
+    let inter = 0;
+    for (let i = 0; i < b.length - 1; i++) {
+      const bg = b.slice(i, i + 2); const c = counts.get(bg) || 0;
+      if (c > 0) { inter += 1; counts.set(bg, c - 1); }
+    }
+    return (2 * inter) / ((a.length - 1) + (b.length - 1));
   }
 
   function validBbox(b) {
@@ -547,7 +561,7 @@
       if (!merged.length) { merged.push(cur); continue; }
       const prev = merged[merged.length - 1];
       const gap = Number(cur.start || 0) - Number(prev.end || 0);
-      if (gap <= gapLimit) {
+      if (gap <= Math.max(gapLimit, 0.85)) {
         const pJa = String(prev.ja || "").trim();
         const cJa = String(cur.ja || "").trim();
         const pZh = String(prev.zh || "").trim();
@@ -556,8 +570,13 @@
         const npZh = normMergeText(pZh), ncZh = normMergeText(cZh);
         const sameJa = Boolean(npJa && npJa === ncJa);
         const sameZh = Boolean(npZh && npZh === ncZh);
-        const prefixJa = Boolean(npJa && ncJa && (ncJa.startsWith(npJa) || npJa.startsWith(ncJa)));
-        if (sameJa || sameZh || prefixJa) {
+        const containJa = Boolean(npJa && ncJa && Math.min(npJa.length, ncJa.length) >= 2 && (ncJa.includes(npJa) || npJa.includes(ncJa)));
+        const containZh = Boolean(npZh && ncZh && Math.min(npZh.length, ncZh.length) >= 2 && (ncZh.includes(npZh) || npZh.includes(ncZh)));
+        const simJa = (npJa && ncJa && Math.min(npJa.length, ncJa.length) >= 3) ? textDiceSim(npJa, ncJa) : 0;
+        const simZh = (npZh && ncZh && Math.min(npZh.length, ncZh.length) >= 3) ? textDiceSim(npZh, ncZh) : 0;
+        const exactHit = sameJa || sameZh;
+        const nearHit = gap <= gapLimit && (containJa || containZh || simJa >= 0.72 || simZh >= 0.72);
+        if (exactHit || nearHit) {
           prev.end = Math.round(Math.max(Number(prev.end || 0), Number(cur.end || 0)) * 100) / 100;
           if (cJa.length > pJa.length) prev.ja = cJa;
           if (cZh.length > pZh.length) prev.zh = cZh;

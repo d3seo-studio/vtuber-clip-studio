@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217zk" />
+  <link rel="stylesheet" href="./style.css?v=20261218a" />
 </head>
 <body>
   <div class="app-shell">
@@ -284,16 +284,17 @@
               <label class="tuner-item">双行高度 <input id="wbMv2" type="number" class="input" style="width:68px;padding:3px 6px" /></label>
               <label class="tuner-item">基准字号 <input id="wbFontSize" type="number" min="16" max="200" step="1" class="input" style="width:62px;padding:3px 6px" placeholder="72" title="1920×1080 设计坐标基准字号（如 64）；留空按默认 72，贴合模式小一号在此基础上自动算" /></label>
               <label class="tuner-item">字号缩放
-                <select id="wbFontScale" class="select" style="padding:3px 6px">
-                  <option value="0.85">85%</option>
-                  <option value="1" selected>100%</option>
-                  <option value="1.15">115%</option>
-                  <option value="1.3">130%</option>
-                </select>
+                <input id="wbFontScale" type="number" min="30" max="300" step="5" value="100" list="fontScalePresets" class="input" style="width:64px;padding:3px 6px" title="自定义字号放大/缩小比例（30%~300%，如 150 表示 150%）" />%
+                <datalist id="fontScalePresets">
+                  <option value="70"></option><option value="85"></option><option value="100"></option><option value="115"></option><option value="130"></option><option value="150"></option><option value="180"></option><option value="200"></option>
+                </datalist>
               </label>
               <label class="chip" style="padding:3px 8px"><input type="checkbox" id="wbSubBg" /> 预览加半透明底</label>
-              <label class="tuner-item">字体名 <input id="wbFontName" list="systemFontsList" class="input" style="width:148px;padding:3px 6px" placeholder="输入或选本地字体" title="自定义字幕字体名，与配置页同步保存；可直接输入或点右侧读取本机字体" /></label>
-              <button id="btnLoadLocalFontsWb" type="button" class="btn-mini" title="请求浏览器权限读取本机已安装字体">🔤 读取本地字体</button>
+              <label class="tuner-item">字体
+                <select id="wbFontSelect" class="select" style="max-width:165px;padding:3px 6px" title="选择常用字体或已读取的本机字体，选中立即生效"></select>
+              </label>
+              <input id="wbFontName" list="systemFontsList" class="input" style="width:128px;padding:3px 6px" placeholder="或手动输入字体名" title="也可直接手动输入任意本机字体名，与左侧下拉及配置页实时同步" />
+              <button id="btnLoadLocalFontsWb" type="button" class="btn-mini" title="请求浏览器权限读取本机已安装字体并填入左侧下拉框">🔤 读取本地字体</button>
               <label class="tuner-item">字体模式
                 <select id="wbFontMode" class="select" style="padding:3px 6px" title="统一粗黑体只随原字色变色，不乱切字体">
                   <option value="heavy" selected>统一粗黑体·只随原字色（推荐）</option>
@@ -964,12 +965,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217zk"></script>
-  <script src="./js/storage.js?v=20261217zk"></script>
-  <script src="./js/proxy.js?v=20261217zk"></script>
-  <script src="./js/ass-builder.js?v=20261217zk"></script>
-  <script src="./js/scanner-canvas.js?v=20261217zk"></script>
-  <script src="./js/ai-pipeline.js?v=20261217zk"></script>
-  <script src="./js/app.js?v=20261217zk"></script>
+  <script src="./js/catalog.js?v=20261218a"></script>
+  <script src="./js/storage.js?v=20261218a"></script>
+  <script src="./js/proxy.js?v=20261218a"></script>
+  <script src="./js/ass-builder.js?v=20261218a"></script>
+  <script src="./js/scanner-canvas.js?v=20261218a"></script>
+  <script src="./js/ai-pipeline.js?v=20261218a"></script>
+  <script src="./js/app.js?v=20261218a"></script>
 </body>
 </html>

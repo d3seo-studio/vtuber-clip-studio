@@ -125,6 +125,15 @@
     }
     merged.llm = merged.llm || {};
     merged.llm.default = merged.llm.default || { base_url: "", api_key: "", model: "", proxy_mode: "proxy" };
+    if (!merged._targets_preset_cleared_v1) {
+      const PRESET_IDS = ["kurumu", "ririmu", "tamako", "soma", "berry", "sumire", "enna"];
+      const cur = (merged.radar.targets || []).map((t) => String((t && t.id) || "").toLowerCase()).sort();
+      const preset = PRESET_IDS.slice().sort();
+      if (cur.length === preset.length && cur.every((v, i) => v === preset[i])) {
+        merged.radar.targets = [];
+      }
+      merged._targets_preset_cleared_v1 = true;
+    }
     if (!merged._slot_def_migrated_v2) {
       const LEGACY_DEFAULTS = ["deepseek-v4.1-flash", "whisper-1"];
       for (const key of ["radar_dedup", "vision_ocr", "audio_asr", "translate", "long_audit", "custom_ai"]) {

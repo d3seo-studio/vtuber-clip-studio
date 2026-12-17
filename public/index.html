@@ -550,7 +550,7 @@
         <div class="page-header">
           <div>
             <h2>🔌 AI 与 B 站配置</h2>
-            <div class="muted small">顶部配好全局默认 API；下方 6 个环节可单独覆盖；B 站登录 Cookie 仅存本机浏览器 localStorage，用于防撞车查重</div>
+            <div class="muted small">顶部配好全局默认 API；下方 6 个环节可单独覆盖；B 站防撞车请装助手脚本，无需填写 Cookie</div>
           </div>
           <div class="head-actions">
             <button id="btnSaveModels" class="btn primary">💾 保存配置</button>
@@ -765,34 +765,27 @@
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-size:22px">📢</span>
           <div>
-            <h3 style="margin:0;color:var(--gold);font-size:16px">欢迎使用 VTuber Clip Studio Pure-Web</h3>
-            <div class="muted small">纯网页 · 纯 AI 轻量版 · 零本地重依赖 · 绝不自动投稿</div>
+            <h3 style="margin:0;color:var(--gold);font-size:16px">欢迎使用 VTuber Clip Studio</h3>
+            <div class="muted small">打开就能用 · 绝不自动投稿</div>
           </div>
         </div>
       </div>
       <div class="modal-body">
         <div class="notice-block">
-          <div class="notice-title">⚡ 一、这个版本是什么？</div>
+          <div class="notice-title">⚡ 一、这个版本能做什么？</div>
           <ul>
-            <li><strong>100% 纯网页前端</strong>：原生 HTML/CSS/JS，无 Node/npm 构建步骤，浏览器打开即可用；</li>
-            <li><strong>纯 AI 路线</strong>：抽帧与拼图在浏览器 Canvas 完成，识字/听译/翻译/润色全部走你配置的 AI 接口；</li>
-            <li><strong>锁定 ≤ 11 分钟切片</strong>：雷达与工作台双重硬锁 660 秒，只处理轻量短视频；</li>
-            <li><strong>零本地重依赖</strong>：已移除全部本地 OCR、显卡检测与压制、本机视频下载、本机路径导入与本机命令行桥接入口。</li>
+            <li><strong>切片雷达</strong>：自动找你追踪的管人最新切片，先帮你查 B 站有没有人做过；</li>
+            <li><strong>AI 做熟肉</strong>：识字、听译、翻译、润色都走你自己配置的 AI 接口；</li>
+            <li><strong>只处理 11 分钟以内的短视频</strong>，更长的请用本地完整版。</li>
           </ul>
         </div>
         <div class="notice-block">
-          <div class="notice-title">🔍 二、B 站防撞车评判标准</div>
-          <p>本工具判定切片是否撞车，<strong>仅以以下 3 项重合为标准</strong>：</p>
-          <ul>
-            <li><strong>油管视频重合</strong>：B 站稿件简介/信息中精确匹配到同一条 YouTube 切片或元配信视频 ID；</li>
-            <li><strong>原直播标题重合</strong>：对应同一场原直播（元配信）的标题与内容；</li>
-            <li><strong>原标题重合</strong>：配置 AI 接口后，幕后自动比对原切片标题与 B 站近期熟肉是否重合。</li>
-          </ul>
-          <p class="muted small">配置 B 站登录 Cookie 后查重更准、更不易被限流；Cookie 只存本机浏览器 localStorage。</p>
+          <div class="notice-title">🔍 二、B 站防撞车怎么判？</div>
+          <p>只有确认是同一条切片、或同一场直播的同名内容，才会标为撞车；名字相近但不相干的不会乱标。装好「B站防撞车助手」油猴脚本后查重最准，没装时可点卡片上的「🔍 去B站搜同名」手动确认。</p>
         </div>
         <div class="notice-block">
-          <div class="notice-title">🚫 三、绝不包含 B 站自动投稿</div>
-          <p>本工具只生成字幕与「B 站投稿素材 5 件套」（标题/简介/时间轴/Tag），<strong>所有上传与投稿必须由你本人手动完成</strong>。</p>
+          <div class="notice-title">🚫 三、绝不自动投稿</div>
+          <p>这里只帮你生成字幕和投稿素材（标题/简介/时间轴/Tag），<strong>上传投稿永远由你本人手动完成</strong>。</p>
         </div>
       </div>
       <div class="modal-foot">
@@ -828,10 +821,10 @@
 
   <script src="./js/catalog.js"></script>
   <script src="./js/storage.js"></script>
-  <script src="./js/proxy.js?v=20261217f"></script>
+  <script src="./js/proxy.js?v=20261217g"></script>
   <script src="./js/ass-builder.js"></script>
   <script src="./js/scanner-canvas.js"></script>
   <script src="./js/ai-pipeline.js"></script>
-  <script src="./js/app.js?v=20261217f"></script>
+  <script src="./js/app.js?v=20261217g"></script>
 </body>
 </html>

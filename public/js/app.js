@@ -532,13 +532,25 @@
     return { ok: true, download_dir: dir };
   }
 
+  function helperOutdated(ping) {
+    const v = String((ping && ping.version) || "");
+    if (!v) return true;
+    const parts = v.split(".").map((x) => Number(x) || 0);
+    return parts[0] < 1 || (parts[0] === 1 && parts[1] < 1);
+  }
+
   async function refreshHelperStatus(showFeedback) {
     const el = $("#dlHelperStatus");
     const dirEl = $("#dlDirStatus");
     if (el) el.textContent = "⏳ 检测中...";
     const ping = P.downloadHelperPing ? await P.downloadHelperPing(1800) : { ok: false };
+    if (ping && ping.ok && helperOutdated(ping)) {
+      if (el) el.textContent = "⚠️ 本地下载助手版本旧：请重新下载最新版助手并重启（旧版下载完无法自动导入工作台）";
+      if (showFeedback) showToast("⚠️ 下载助手版本旧", "请点「⬇️ 下载本地助手」更新到 v1.1.0 后重启助手", { duration: 4200 });
+      return false;
+    }
     if (ping && ping.ok) {
-      if (el) el.textContent = `✅ 本地下载助手已连接`;
+      if (el) el.textContent = `✅ 本地下载助手已连接（v${ping.version}）`;
       try {
         const cfgRes = P.downloadHelperGetConfig ? await P.downloadHelperGetConfig() : null;
         const helperDir = (cfgRes && cfgRes.download_dir) || ping.download_dir || "";
@@ -570,6 +582,11 @@
     if (runId !== dlModalRunId) return;
     if (!ping || !ping.ok) {
       setDlModalProgress(0, "未检测到本地下载助手", "你可以下载并运行本地助手后重试，也可以直接拖入已备好的本地视频。");
+      if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
+      return;
+    }
+    if (helperOutdated(ping)) {
+      setDlModalProgress(0, "⚠️ 本地下载助手版本旧", "旧版助手下载完无法自动导入工作台。请先关闭旧助手，重新下载最新版（v1.1.0）运行后再点重新下载。");
       if ($("#dlModalOfflineBox")) $("#dlModalOfflineBox").classList.remove("hidden");
       return;
     }

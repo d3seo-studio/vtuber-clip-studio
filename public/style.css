@@ -356,6 +356,7 @@ body {
 .clip-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .clip-title { font-weight: 600; font-size: 13.5px; line-height: 1.45; }
 .clip-meta { display: flex; flex-wrap: wrap; gap: 5px; }
+.hidden { display: none !important; }
 .tag { padding: 2px 7px; border-radius: 5px; font-size: 11px; background: rgba(255,255,255,0.05); border: 1px solid var(--border); color: var(--muted); }
 .tag.green { color: var(--green); border-color: rgba(56,211,159,0.35); background: rgba(56,211,159,0.08); }
 .tag.red { color: var(--red); border-color: rgba(242,100,100,0.35); background: rgba(242,100,100,0.08); }

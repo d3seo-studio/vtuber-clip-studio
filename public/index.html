@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261218b" />
+  <link rel="stylesheet" href="./style.css?v=20261218c" />
 </head>
 <body>
   <div class="app-shell">
@@ -332,8 +332,9 @@
                 <button id="btnVisionRecheck" class="btn-mini" style="border-color:var(--border-gold);color:var(--gold)" title="将勾选行（未勾选则自动取所有⚠️标黄行）的原图发给视觉 AI 精准重认">👁️ 视觉复核标黄/勾选行</button>
                 <button id="btnMergeDupSubs" class="btn-mini" title="合并相邻相同或分段打字机式重复字幕">🔗 合并重复句</button>
                 <button id="btnAddSub" class="btn-mini">+ 加一行</button>
+                <button id="btnDeleteSelectedSubs" class="btn-mini btn-danger" title="删除已勾选的字幕行（自动缓存，可随时撤回）">🗑️ 删选中</button>
                 <button id="btnClearSubs" class="btn-mini btn-danger" title="清空当前字幕区（自动缓存一次，可随时撤回）">🗑️ 清空</button>
-                <button id="btnUndoClearSubs" class="btn-mini" style="display:none;border-color:var(--border-gold);color:var(--gold)" title="恢复刚才清空前的字幕">↩️ 撤回清空</button>
+                <button id="btnUndoClearSubs" class="btn-mini" style="display:none;border-color:var(--border-gold);color:var(--gold)" title="恢复刚才删除或清空前的字幕">↩️ 撤回删除</button>
               </div>
             </div>
             <!-- Selected-Rows Custom Style & Timeline Alignment Bar -->
@@ -963,12 +964,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261218b"></script>
-  <script src="./js/storage.js?v=20261218b"></script>
-  <script src="./js/proxy.js?v=20261218b"></script>
-  <script src="./js/ass-builder.js?v=20261218b"></script>
-  <script src="./js/scanner-canvas.js?v=20261218b"></script>
-  <script src="./js/ai-pipeline.js?v=20261218b"></script>
-  <script src="./js/app.js?v=20261218b"></script>
+  <script src="./js/catalog.js?v=20261218c"></script>
+  <script src="./js/storage.js?v=20261218c"></script>
+  <script src="./js/proxy.js?v=20261218c"></script>
+  <script src="./js/ass-builder.js?v=20261218c"></script>
+  <script src="./js/scanner-canvas.js?v=20261218c"></script>
+  <script src="./js/ai-pipeline.js?v=20261218c"></script>
+  <script src="./js/app.js?v=20261218c"></script>
 </body>
 </html>

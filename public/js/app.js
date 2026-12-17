@@ -1382,7 +1382,7 @@
       return `
         <tr class="sub-row ${s.warning ? "warn-row" : ""}" data-id="${s.id}">
           <td><input type="checkbox" class="sub-chk" data-id="${s.id}" ${checked} /></td>
-          <td>${s.id}</td>
+          <td><div>${s.id}</div><button type="button" class="btn-mini btn-del-row" data-id="${s.id}" style="margin-top:4px;padding:1px 5px;font-size:11px;line-height:1.2;opacity:0.75" title="删除这一行（可撤回）">×</button></td>
           <td>
             <div class="time-link" data-t="${Number(s.start || 0)}" title="点击跳转预览">▶ ${fmtSec(s.start)}</div>
             <div style="display:flex;gap:3px;margin-top:3px">
@@ -1415,7 +1415,28 @@
     $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; if (Array.isArray(it.spans) && it.spans.map((sp) => sp.text).join("").replace(/\s+/g, "") !== inp.value.replace(/\s+/g, "")) delete it.spans; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".ja-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.ja = inp.value; it.ja_edited = true; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-style").forEach((sel) => { sel.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(sel.dataset.id)); if (it) { it.style = sel.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".btn-del-row").forEach((btn) => { btn.onclick = () => deleteSubsByIds([Number(btn.dataset.id)]); });
     updateSelBadge();
+  }
+
+  async function deleteSubsByIds(ids) {
+    const idSet = new Set((ids || []).map(Number).filter((x) => isFinite(x)));
+    if (!idSet.size) return;
+    const before = state.currentSubs.length;
+    const remaining = state.currentSubs.filter((s) => !idSet.has(Number(s.id)));
+    const removed = before - remaining.length;
+    if (!removed) return;
+    const snapshot = JSON.parse(JSON.stringify(state.currentSubs));
+    state.lastClearedSubs = { pid: state.currentPid, subs: snapshot };
+    remaining.forEach((s, i) => { s.id = i + 1; });
+    state.currentSubs = remaining;
+    state.selectedSubIds.clear();
+    if ($("#chkAllSubs")) $("#chkAllSubs").checked = false;
+    renderSubsTable();
+    updateLiveOverlay();
+    updateUndoClearBtn();
+    if (state.currentPid) await S.saveSubs(state.currentPid, remaining);
+    showLog("🗑️ 已删除字幕行", `已删除 ${removed} 条（剩余 ${remaining.length} 条），误删可点「↩️ 撤回删除」恢复`);
   }
 
   let _subsTimer = null;
@@ -3412,6 +3433,10 @@
       state.currentSubs.push({ id: nextId, start: Number(t.toFixed(2)), end: Number((t + 2).toFixed(2)), style: "WHITE_1L", ja: "", zh: "", warning: "" });
       renderSubsTable();
       scheduleAutoSaveSubs();
+    };
+    if ($("#btnDeleteSelectedSubs")) $("#btnDeleteSelectedSubs").onclick = async () => {
+      if (!state.selectedSubIds.size) { alertModal("请先勾选要删除的字幕行，或直接点每行左侧的 × 删除单行"); return; }
+      await deleteSubsByIds(Array.from(state.selectedSubIds));
     };
     if ($("#btnClearSubs")) $("#btnClearSubs").onclick = async () => {
       if (!state.currentSubs.length) { showLog("字幕区已经是空的", ""); return; }

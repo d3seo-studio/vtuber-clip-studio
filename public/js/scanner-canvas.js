@@ -254,19 +254,26 @@
     if (px > 0) {
       let peakY = 0;
       for (let y = 1; y < h; y++) if (rowCounts[y] > rowCounts[peakY]) peakY = y;
-      const thr = Math.max(3, rowCounts[peakY] * 0.10);
+      const thr = Math.max(3, rowCounts[peakY] * 0.06);
       const gapAllow = Math.max(2, Math.round(h * 0.02));
-      bandY0 = peakY; bandY1 = peakY;
-      let gap = 0;
-      for (let y = peakY - 1; y >= 0; y--) {
-        if (rowCounts[y] >= thr) { bandY0 = y; gap = 0; }
-        else if (++gap > gapAllow) break;
+      // Enumerate horizontal bands and pick by area x height: a wide thin
+      // game-UI banner must not beat the taller subtitle band.
+      const bands = [];
+      let cur = null, gap = 0;
+      for (let y = 0; y < h; y++) {
+        if (rowCounts[y] >= thr) {
+          if (!cur) cur = { y0: y, y1: y, area: 0 };
+          cur.y1 = y; cur.area += rowCounts[y]; gap = 0;
+        } else if (cur && ++gap > gapAllow) { bands.push(cur); cur = null; gap = 0; }
       }
-      gap = 0;
-      for (let y = peakY + 1; y < h; y++) {
-        if (rowCounts[y] >= thr) { bandY1 = y; gap = 0; }
-        else if (++gap > gapAllow) break;
+      if (cur) bands.push(cur);
+      let bestBand = bands[0] || { y0: peakY, y1: peakY, area: 0 };
+      for (const b of bands) {
+        const score = b.area * Math.max(1, b.y1 - b.y0 + 1);
+        const bestScore = bestBand.area * Math.max(1, bestBand.y1 - bestBand.y0 + 1);
+        if (score > bestScore) bestBand = b;
       }
+      bandY0 = bestBand.y0; bandY1 = bestBand.y1;
       const colCounts = new Int32Array(w);
       for (let y = bandY0; y <= bandY1; y++) {
         const row = y * w;

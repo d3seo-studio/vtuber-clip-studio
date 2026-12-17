@@ -1676,6 +1676,7 @@
           log(`已自动合并同句/分段重复字幕：${before} → ${out.length} 条`);
         }
         state.currentSubs = out;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
         await S.saveSubs(pid, out);
         renderSubsTable();
         updateLiveOverlay();
@@ -1714,6 +1715,7 @@
         log("只打轴模式：已保留抽帧时间段，请手动填写/听译字幕。");
       }
       state.currentSubs = events;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
       await S.saveSubs(pid, events);
       renderSubsTable();
       updateLiveOverlay();
@@ -1732,6 +1734,7 @@
       const origTitle = (state.currentMeta && state.currentMeta.title) || "";
       const { events, delivery } = await AI.translateAndAuditText(subsSnapshot, cfg, origTitle, ctrl, log, progress);
       state.currentSubs = events;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
       await S.saveSubs(pid, events);
       if (state.currentMeta) {
         state.currentMeta.delivery = delivery;
@@ -1778,6 +1781,7 @@
       subs = Scanner.mergeDuplicateEvents(subs);
     }
     state.currentSubs = subs;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
     state.pendingRecheck = null;
     await S.saveSubs(state.currentPid, subs);
     await S.saveRecheckPending(state.currentPid, null);
@@ -3153,6 +3157,7 @@
       const before = state.currentSubs.length;
       const merged = Scanner.mergeDuplicateEvents ? Scanner.mergeDuplicateEvents(state.currentSubs) : state.currentSubs;
       state.currentSubs = merged;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
       await S.saveSubs(state.currentPid, merged);
       renderSubsTable();
       updateLiveOverlay();
@@ -3182,6 +3187,7 @@
       if (!state.lastClearedSubs || state.lastClearedSubs.pid !== state.currentPid) return;
       const restored = JSON.parse(JSON.stringify(state.lastClearedSubs.subs));
       state.currentSubs = restored;
+      if (A.unifyColors) A.unifyColors(state.currentSubs);
       state.lastClearedSubs = null;
       renderSubsTable();
       updateLiveOverlay();

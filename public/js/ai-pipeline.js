@@ -341,7 +341,7 @@
             messages: [{
               role: "user",
               content: [
-                { type: "text", text: prompt + `\n注意：编号 ${missing.join("、")} 都有说话字幕，上次漏读了，请逐条读出，不要跳过任何编号。` },
+                { type: "text", text: prompt + `\n注意：编号 ${missing.join("、")} 上次没读出来，请再仔细看一遍；但如果某一行确实没有说话字幕（只有游戏UI/立绘/背景），就不要输出该编号，严禁编造台词。` },
                 { type: "image_url", image_url: { url: sh.dataUrl || sh.data_url || sh.url } },
               ],
             }],

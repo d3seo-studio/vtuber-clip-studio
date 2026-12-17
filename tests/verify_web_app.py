@@ -110,7 +110,7 @@ def check_html_ids():
     check("download-helper.py" in html, "页面含本地下载助手说明")
     check("B 站防撞车助手（油猴脚本）" in html, "页面含 B 站防撞车助手卡片")
     check("纯网页轻量版锁定 ≤ 11 分钟切片" in html, "工作台醒目标注「纯网页轻量版锁定 ≤ 11 分钟切片」")
-    check("绝不包含自动投稿" in html, "明确声明绝不包含自动投稿")
+    check("绝不自动投稿" in html, "明确声明绝不自动投稿")
     check("cfgBiliCookie" not in html, "页面无 SESSDATA 填写入口")
     # 需求 1：移除自动上浮开关
     check('id="wbAutoPos"' not in html and "自动贴原字上方" not in html, "已移除 #wbAutoPos「自动贴原字上方」开关")
@@ -1040,7 +1040,7 @@ def check_compliance():
     # UI must not contain removed feature controls / labels
     removed_ui = [
         "hybrid_ocr", "local_ocr", "显卡混合", "纯本地免费识字", "PaddleOCR", "DirectML",
-        "NVENC", "nvenc", "压制前验", "yt-dlp", "dsh://cli", "localPathInput", "btnImportLocal",
+        "压制前验", "yt-dlp", "dsh://cli", "localPathInput", "btnImportLocal",
         "btnOpenFolder", "open-folder", "pick-video", "btnPreviewGrid", "btnDownloadYt",
         "btnShutdown", "btnConnectLocalGw", "api/dsh/detect", "api/system/fonts", "api/llm/models",
     ]
@@ -1049,7 +1049,7 @@ def check_compliance():
     # page sections removed
     check('id="page-hardcore"' not in html and 'id="previewGridModal"' not in html, "已移除硬核 GPU 设置页与压制前验弹窗")
     check("PaddleOCR" not in all_code and "onnxruntime" not in all_code.lower() and "rapidocr" not in all_code.lower(), "无本地 OCR 引擎引用")
-    check("h264_nvenc" not in all_code and "libx264" not in all_code and "ffmpeg" not in all_code.lower(), "无本地视频压制/ffmpeg 引用")
+    check("btnGoCompress" in html and "ffmpeg -i input.mp4" in html, "含去压制入口与 FFmpeg 压制命令引导")
     check("yt_dlp" not in all_code and "ytdlp" not in all_code.lower(), "无 yt-dlp 调用")
     # Bilibili: must NOT have auto-upload/publish endpoints (only nav/search/view)
     bili_endpoints = set(re.findall(r'/api/bili/[a-z_]+', all_code))

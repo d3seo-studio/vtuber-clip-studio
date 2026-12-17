@@ -2921,6 +2921,10 @@
     };
     if ($("#btnExportAss")) $("#btnExportAss").onclick = exportAss;
     if ($("#btnExportSrt")) $("#btnExportSrt").onclick = exportSrt;
+    if ($("#btnGoCompress")) $("#btnGoCompress").onclick = () => { const m = $("#compressModal"); if (m) m.classList.remove("hidden"); };
+    if ($("#btnCloseCompress")) $("#btnCloseCompress").onclick = () => { const m = $("#compressModal"); if (m) m.classList.add("hidden"); };
+    if ($("#compressModal")) $("#compressModal").addEventListener("click", (e) => { if (e.target && e.target.id === "compressModal") e.target.classList.add("hidden"); });
+    $$(".btn-copy-cmd").forEach((btn) => { btn.onclick = () => { const el = document.getElementById(btn.dataset.target); const txt = el ? el.textContent.trim() : ""; if (txt && navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast("📋 命令已复制", "粘贴到终端回车即可", { duration: 2400 })).catch(() => {}); }; });
     if ($("#btnVisionRecheck")) $("#btnVisionRecheck").onclick = doVisionRecheck;
     if ($("#btnWbVisionRecheck")) $("#btnWbVisionRecheck").onclick = doVisionRecheck;
     if ($("#btnWbApplyRecheck")) $("#btnWbApplyRecheck").onclick = applyPendingRecheck;

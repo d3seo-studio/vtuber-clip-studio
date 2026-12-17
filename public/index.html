@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTuber Clip Studio · 纯网页 AI 轻量版</title>
-  <link rel="stylesheet" href="./style.css?v=20261217n" />
+  <link rel="stylesheet" href="./style.css?v=20261217o" />
 </head>
 <body>
   <div class="app-shell">
@@ -159,6 +159,7 @@
             <button id="btnSaveSubs" class="btn">💾 保存修改</button>
             <button id="btnExportAss" class="btn">⬇️ 导出 .ass</button>
             <button id="btnExportSrt" class="btn">⬇️ 导出 .srt</button>
+            <button id="btnGoCompress" class="btn primary">③ 🎬 去压制</button>
           </div>
         </div>
 
@@ -784,6 +785,51 @@
     </div>
   </div>
 
+  <!-- Compress guide modal -->
+  <div id="compressModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="font-size:22px">🎬</span>
+          <div>
+            <h3 style="margin:0;color:var(--gold);font-size:16px">去压制：把字幕烧进视频</h3>
+            <div class="muted small">浏览器里压制太慢太吃内存，用免费的 FFmpeg 在本机拼，一条龙就通了</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="notice-block">
+          <div class="notice-title">怎么用？三步</div>
+          <p>① 点「⬇️ 导出 .ass」把字幕下下来；② 把<strong>原视频</strong>和 <strong>.ass 字幕</strong>放进同一个文件夹，改成简单英文名（比如 <code>input.mp4</code> 和 <code>subs.ass</code>，避免中文/空格让命令出错）；③ 在那个文件夹打开终端（地址栏输入 <code>cmd</code> 回车），粘贴下面命令回车，等它跑完就得到带字幕的 <code>output_zh.mp4</code>。</p>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">先装 FFmpeg（免费，一次就行）</div>
+          <p>Windows 去 <a href="https://www.gyan.dev/ffmpeg/builds/" target="_blank" rel="noopener noreferrer">gyan.dev/ffmpeg/builds</a> 下 <code>ffmpeg-release-essentials.zip</code>，解压后把 <code>bin</code> 文件夹加到系统 PATH；或直接把 <code>ffmpeg.exe</code> 拷到视频所在文件夹也能用。</p>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">压制命令（CPU，通用）</div>
+          <p><code id="cmdCompressCpu">ffmpeg -i input.mp4 -vf "subtitles=subs.ass" -c:v libx264 -crf 18 -preset medium -c:a copy output_zh.mp4</code></p>
+          <button class="btn-mini btn-copy-cmd" data-target="cmdCompressCpu" type="button">📋 复制命令</button>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">有 NVIDIA 显卡？用这个，快很多</div>
+          <p><code id="cmdCompressNvenc">ffmpeg -i input.mp4 -vf "subtitles=subs.ass" -c:v h264_nvenc -cq 19 -preset p5 -c:a copy output_zh.mp4</code></p>
+          <button class="btn-mini btn-copy-cmd" data-target="cmdCompressNvenc" type="button">📋 复制命令</button>
+        </div>
+        <div class="notice-block">
+          <div class="notice-title">小提示</div>
+          <p>字幕字体不对/变方框：先把字幕里用的字体装到系统里再压。嫌敲命令麻烦，本地 GPU 完整版有一键压制，不用装 FFmpeg。</p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted small">压好的 output_zh.mp4 就可以自己上传了</span>
+        <div class="btn-group">
+          <button id="btnCloseCompress" type="button" class="btn primary">知道了</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Sponsor & Local Workflow Help Modal -->
   <div id="sponsorModal" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -889,12 +935,12 @@
   <!-- Lightweight Fade-out Toast Stack -->
   <div id="toastStack" class="toast-stack"></div>
 
-  <script src="./js/catalog.js?v=20261217n"></script>
-  <script src="./js/storage.js?v=20261217n"></script>
-  <script src="./js/proxy.js?v=20261217n"></script>
-  <script src="./js/ass-builder.js?v=20261217n"></script>
-  <script src="./js/scanner-canvas.js?v=20261217n"></script>
-  <script src="./js/ai-pipeline.js?v=20261217n"></script>
-  <script src="./js/app.js?v=20261217n"></script>
+  <script src="./js/catalog.js?v=20261217o"></script>
+  <script src="./js/storage.js?v=20261217o"></script>
+  <script src="./js/proxy.js?v=20261217o"></script>
+  <script src="./js/ass-builder.js?v=20261217o"></script>
+  <script src="./js/scanner-canvas.js?v=20261217o"></script>
+  <script src="./js/ai-pipeline.js?v=20261217o"></script>
+  <script src="./js/app.js?v=20261217o"></script>
 </body>
 </html>

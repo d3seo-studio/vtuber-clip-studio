@@ -2012,6 +2012,12 @@
     if ($("#cfgProxyBase")) $("#cfgProxyBase").value = S.getProxyBase ? S.getProxyBase() : "";
     if ($("#cfgDownloadDir")) $("#cfgDownloadDir").value = S.getDownloadDir ? S.getDownloadDir() : "";
     refreshHelperStatus(false);
+    if (!window.__vcsHelperPoll) {
+      window.__vcsHelperPoll = setInterval(() => {
+        const page = document.querySelector("#page-models");
+        if (page && page.classList.contains("active") && !document.hidden) refreshHelperStatus(false);
+      }, 4000);
+    }
     if ($("#fetchedModelsList") && state.fetchedGatewayModels.length) {
       $("#fetchedModelsList").innerHTML = state.fetchedGatewayModels.map((m) => `<option value="${escapeAttr(m)}"></option>`).join("");
     }

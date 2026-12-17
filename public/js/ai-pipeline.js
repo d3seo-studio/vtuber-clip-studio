@@ -38,6 +38,11 @@
         hidden.push({ ja, zh: (C.NAME_SHORT_ZH && C.NAME_SHORT_ZH[ja]) || zh });
       }
     }
+    for (const [ja, zh] of Object.entries(C.NAME_NICK_ZH || {})) {
+      if (seen.has(ja)) continue;
+      seen.add(ja);
+      hidden.push({ ja, zh });
+    }
     const all = items.concat(hidden);
     if (!all.length) return "（无特殊词表）";
     return all.map((g) => `- ${g.ja} → ${g.zh}`).join("\n");

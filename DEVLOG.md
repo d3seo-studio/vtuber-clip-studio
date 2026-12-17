@@ -26,6 +26,17 @@
 
 ## 更新记录
 
+### 本地完整版 v0.1.7 更新说明（Gemini 日志，2026-12-18）
+新增与优化：
+- 字幕边界时间细化（engine/scanner.py）：粗扫切段后 OpenCV 3 步二分探帧 `_refine_event_boundaries()`，起止时间从 0.5s 网格细化至约 0.08s，耗时上限、防重叠/倒置、资源兜底释放。
+- 同句字幕智能合并（engine/scanner.py）：增强 `_norm_merge_text()`，新增 `_text_dice_sim()`；`_dedup_adjacent_events()` 与 `merge_duplicate_events()` 支持 0.85s 内精确合并及 gapLimit 内包含 + Dice >= 0.72 模糊合并。
+- 工作台实时字号滑块与基准字号（static/index.html、static/app.js、engine/renderer.py）：新增基准字号（#wbFontSize，16–200），字号缩放改为 30%~500% 滑块，预览/ASS/压制同步。
+- 本机字体工作台一键切换（static/index.html、static/app.js）：/api/system/fonts 注入 #wbFontSelect、#wbFontName 与规则页 #cfgFontPreset「本机已安装字体」分组，点选即更新预览并自动保存。
+Bug 修复：
+- 竖屏压制字号缩成 1/3 与预览错位（engine/renderer.py、static/app.js）：ASS 字号/描边/custom_size 按画布高度缩放；预览与拖拽接入 getVideoRenderRect() 扣黑边。
+- 自定义输出目录后播放成品 404（app.py）：新增 `_resolve_output_video()`，列表/详情/成品流优先查 hardcore.output_dir/{pid}_zh.mp4。
+改动文件：app.py、engine/renderer.py、engine/scanner.py、static/index.html、static/app.js。
+
 ### 2026-12-18 凌晨（缓存 20261218b）
 - 字号缩放改为滑杆（30%–500%）并显示百分比；缩放上限 3.0 → 5.0。
 - 预览字号/描边改按渲染高度比例（scale）计算；ASS 字号/描边改按高度（playResY/1080）缩放，竖屏 100% 不再过小；自定义字号也乘缩放。

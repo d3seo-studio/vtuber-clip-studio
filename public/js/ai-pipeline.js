@@ -369,12 +369,23 @@
         matchedCount += 1;
       }
     }
-    // Never silently drop unrecognized rows: keep them blank + warned for manual fill.
+    // Never silently drop unrecognized rows mid-film: keep blank + warned.
+    // Edge rows (before first / after last recognized) are scanner noise
+    // (game UI at the head/tail), drop them instead of leaving empty rows.
     if (matchedCount > 0) {
       for (const ev of events) {
         if (!String(ev.ja || "").trim() && !String(ev.zh || "").trim()) {
           ev.warning = ev.warning || "未识别，请手动填写";
         }
+      }
+      const hasText = (ev) => String(ev.ja || "").trim() || String(ev.zh || "").trim();
+      let first = events.findIndex(hasText);
+      let last = events.length - 1;
+      while (last >= 0 && !hasText(events[last])) last -= 1;
+      if (first > 0 || last < events.length - 1) {
+        const kept = events.slice(Math.max(0, first), last + 1);
+        kept.forEach((ev, i) => { ev.id = i + 1; });
+        return kept;
       }
     }
     return events;

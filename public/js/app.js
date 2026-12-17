@@ -1519,7 +1519,10 @@
           lineEl.style.top = `${Math.round(lo.py * scale)}px`;
           lineEl.style.bottom = "auto";
         } else {
-          lineEl.style.bottom = `${bottomPx(lo.py)}px`;
+          // posMode py is a design-canvas (1080) coordinate: convert by
+          // fraction of frame height, not by the MarginV resScale formula
+          // (that squashed vertical-video auto-fit rows to the bottom).
+          lineEl.style.bottom = `${Math.round(stageH * (1080 - lo.py) / 1080)}px`;
           lineEl.style.top = "auto";
         }
       } else {

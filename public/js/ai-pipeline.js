@@ -20,12 +20,27 @@
   }
 
   function formatGlossary(cfg) {
-    const items = (cfg && cfg.glossary) || [];
-    if (!items.length) return "（无特殊词表）";
-    return items
+    const items = ((cfg && cfg.glossary) || [])
       .filter((g) => g && String(g.ja || "").trim())
-      .map((g) => `- ${g.ja || ""} → ${g.zh || ""}`)
-      .join("\n") || "（无特殊词表）";
+      .map((g) => ({ ja: String(g.ja).trim(), zh: String(g.zh || "").trim() }));
+    // Hidden built-in name table from the VTuber catalog (Bilibili Chinese names).
+    // User entries win on conflicts; this list is never shown in the UI.
+    const C = global.VCSCatalog || {};
+    const seen = new Set(items.map((g) => g.ja));
+    const hidden = [];
+    for (const m of C.BUILTIN_CATALOG || []) {
+      const zh = (C.NAME_ZH && C.NAME_ZH[m.id]) || m.cn || "";
+      if (!zh) continue;
+      for (const alias of m.aliases || []) {
+        const ja = String(alias || "").trim();
+        if (!ja || ja === zh || seen.has(ja)) continue;
+        seen.add(ja);
+        hidden.push({ ja, zh: (C.NAME_SHORT_ZH && C.NAME_SHORT_ZH[ja]) || zh });
+      }
+    }
+    const all = items.concat(hidden);
+    if (!all.length) return "（无特殊词表）";
+    return all.map((g) => `- ${g.ja} → ${g.zh}`).join("\n");
   }
 
   function normalizeFontStyle(raw) {

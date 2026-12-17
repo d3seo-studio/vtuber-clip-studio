@@ -1399,6 +1399,36 @@
   }
 ];
 
+
+  // Hidden name glossary: catalog member -> Chinese name used on Bilibili.
+  // Injected into AI prompts only; not shown in the user glossary UI.
+  const NAME_ZH = {
+    kurumu: "夜乃库洛姆", sumire: "花芽堇", nazuna: "花芽荠", uruha: "一之濑丽",
+    toto: "小雀都都", noa: "胡桃诺娅", mimi: "兔咲弥弥", sena: "空澄赛娜",
+    hinano: "橘雏乃", lisa: "英丽萨", ren: "如月怜", qpi: "神成丘比",
+    beni: "八云贝妮", ema: "蓝泽艾玛", runa: "紫宫露娜", tsuna: "猫汰月奈",
+    ramune: "白波来梦", met: "小森美特", akari: "梦野阿卡林", kokage: "纺木小景",
+    yuuhi: "千灯夕阳", hanabi: "蝶屋花火", moka: "甘结萌花",
+    trout: "渚托劳特", shioriha: "栞叶琉璃", runrun: "仑仑", ishigami: "石神望",
+    sophia: "苏菲娅·瓦纶玎", rito: "宇佐美理人", roumi: "小柳狼",
+    meruto: "仓持妹路特", shishido: "狮子堂灯", ness: "榊奈司",
+    seraph: "塞拉弗·迪滋加登", shou: "星导霄",
+  };
+  const NAME_SHORT_ZH = {
+    "くろむ": "库洛姆", "すみれ": "堇", "なずな": "荠", "うるは": "丽", "とと": "都都",
+    "のあ": "诺娅", "ミミ": "弥弥", "セナ": "赛娜", "ひなの": "雏乃", "リサ": "丽萨",
+    "れん": "怜", "きゅぴ": "丘比", "べに": "贝妮", "エマ": "艾玛", "るな": "露娜",
+    "つな": "月奈", "らむね": "来梦", "めと": "美特", "あかり": "阿卡林", "こかげ": "小景",
+    "ゆうひ": "夕阳", "はなび": "花火", "もか": "萌花",
+    "りりむ": "莉莉姆", "たまこ": "玉子", "ベリー": "蓓丽", "すず菜": "铃菜",
+    "トラウト": "托劳特", "るり": "琉璃", "るんちょま": "仑仑", "ソフィア": "苏菲娅",
+    "リト": "理人", "ロウ": "狼", "めると": "妹路特", "ネス": "奈司",
+    "サロメ": "莎乐美", "ローレン": "劳伦", "イブラヒム": "伊卜拉欣",
+    "リゼ": "莉泽", "アンジュ": "安洁", "フレン": "芙莲", "アルス": "阿尔斯",
+    "チャイカ": "嘉依卡", "セラフ": "塞拉弗", "シェリン": "谢林", "マオ": "真央",
+    "レオス": "雷奥斯", "Enna": "Enna",
+  };
+
   const DEFAULT_RADAR = {
   "own_bili_author": "",
   "window_days": 7,
@@ -1647,6 +1677,8 @@
     FONT_PRESETS,
     CURATED_BILI_FONTS,
     DEFAULT_GLOSSARY,
+    NAME_ZH,
+    NAME_SHORT_ZH,
     DEFAULT_RADAR,
     DEFAULT_SUBTITLES,
     DEFAULT_LLM,

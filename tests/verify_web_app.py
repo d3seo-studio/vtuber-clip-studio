@@ -1082,7 +1082,7 @@ def check_compliance():
     # README / MUSE_DEPLOY 双版本文档校验
     readme_checks = [
         ("在线网页轻量版" in readme and "本地 GPU 完整版" in readme, "README 同时介绍网页轻量版与本地 GPU 完整版"),
-        ("VTuber-Clip-Studio-v1.0.3.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
+        ("VTuber-Clip-Studio-v1.0.4.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
         ("11 分钟" in readme and "660" in readme, "README 说明网页版 11 分钟（660 秒）硬锁"),
         ("一键安装依赖.bat" in readme and "启动_ClipStudio.pyw" in readme, "README 说明本地版 Windows 解压即用启动方式"),
         ("h264_nvenc" in readme and "output_zh.mp4" in readme and "压制前验 4 帧" in readme, "README 说明本地版 NVENC 压制与压制前验 4 帧"),

@@ -298,7 +298,11 @@
       : srcHits.length ? `<span class="tag yellow">🟡 B站有同场切片</span>`
       : (c.bili_check_error || (c.bili_check_code && c.bili_check_code !== 0))
         ? `<span class="tag yellow" title="${escapeAttr(c.bili_check_error || "B站查重暂受限，请先安装防撞车助手油猴脚本后重试")}">⚠️ 未查重(请装防撞车脚本)</span>`
-      : `<span class="tag green">🟢 B站还没人做</span>`;
+      : c.ai_check_state === "pending"
+        ? `<span class="tag">⚪ 语义查重中…</span>`
+      : c.ai_check_state === "failed"
+        ? `<span class="tag yellow" title="语义查重这批没返回，仅基础查重未发现撞车，不代表确认没人做">⚠️ 语义查重未完成</span>`
+      : `<span class="tag" title="仅基础查重未发现撞车，语义查重未覆盖/未完成，不代表确认没人做">⚪ 基础查重未发现</span>`;
     if (c.ai_status === "own") biliBadge = `<span class="tag pw-pill-purple">🟣 我自己发过</span>`;
     else if (c.ai_status === "red" && !ownHit) biliBadge = `<span class="tag red">🔴 B站已有熟肉</span>`;
     else if (c.ai_status === "yellow" && !ownHit && !realIdHits.length) biliBadge = `<span class="tag yellow">🟡 B站有相似内容</span>`;
@@ -976,6 +980,8 @@
         if ($("#dedupProgText")) $("#dedupProgText").textContent = text;
         if ($("#dedupProgPct")) $("#dedupProgPct").textContent = pct + "%";
       };
+      for (const c of candidates.slice(0, 20).concat(gtaList.slice(0, 6))) c.ai_check_state = "pending";
+      renderRadar();
       try {
         setDedupProg(0, 1, `🤖 B 站语义查重中（模型：${slot.model}）…`);
         const dedup = await AI.radarSemanticDedup(payload, cfg, {

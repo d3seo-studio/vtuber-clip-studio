@@ -722,6 +722,7 @@
     const onProgress = typeof o.on_progress === "function" ? o.on_progress : () => {};
     const batches = [];
     for (let i = 0; i < allItems.length; i += batchSize) batches.push(allItems.slice(i, i + batchSize));
+    for (const c of allItems) c.ai_check_state = "pending";
     let doneCount = 0;
     let failedBatches = 0;
     let firstError = null;
@@ -762,6 +763,7 @@
         for (const r of rows || []) if (r && r.id) byId[r.id] = r;
         for (const c of batch) {
           const info = byId[c.id];
+          c.ai_check_state = info ? "done" : "failed";
           if (info) {
             c.ai_status = info.status || "green";
             c.ai_zh_title = info.zh_title || "";
@@ -769,6 +771,7 @@
           }
         }
       } catch (e) {
+        for (const c of batch) c.ai_check_state = "failed";
         failedBatches += 1;
         if (!firstError) firstError = e;
       }

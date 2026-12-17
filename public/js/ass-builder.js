@@ -448,7 +448,8 @@
     // Font/margins were designed on a 1920-wide canvas; scale by width so
     // vertical video does not blow the subtitle up to fill the frame.
     const resScale = playResX / 1920;
-    const fontScale = (Number(cfg.font_scale || 1.0) || 1.0) * resScale;
+    const fontResScale = playResY / 1080;
+    const fontScale = (Number(cfg.font_scale || 1.0) || 1.0) * fontResScale;
     const ml = Math.trunc(Number(cfg.margin_l === undefined ? 80 : cfg.margin_l) * resScale);
     const mr = Math.trunc(Number(cfg.margin_r === undefined ? 80 : cfg.margin_r) * resScale);
     const mv1 = Math.trunc(Number(cfg.mv1 === undefined ? 165 : cfg.mv1) * resScale);
@@ -510,12 +511,12 @@
       const baseStyleKey = style.replace(/_(1L|2L|BIG)$/, "");
       const basePal = pal[baseStyleKey] || pal.WHITE || ["#FFFFFF", "#141414", 72, 7];
       if (item.custom_size) {
-        overrides.push(`\\fs${Math.trunc(Number(item.custom_size))}`);
+        overrides.push(`\\fs${Math.max(12, Math.round(Number(item.custom_size) * fontScale))}`);
       } else if (pos.auto) {
         // Auto-fit rows sit above the original: one size smaller, thinner outline.
         const smallSz = resolveAutoSmallFontSize(basePal, cfg);
         overrides.push(`\\fs${Math.max(12, Math.round(smallSz * fontScale))}`);
-        const bord = Math.max(2, Math.round(Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) * resScale));
+        const bord = Math.max(2, Math.round(Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) * fontResScale));
         overrides.push(`\\bord${bord}`);
       }
       const spans = normalizeSpans(item);

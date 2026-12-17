@@ -1432,7 +1432,7 @@
     const n = Number(raw);
     if (!isFinite(n) || n <= 0) return fallback === undefined ? 1 : fallback;
     const ratio = n >= 10 ? n / 100 : n;
-    return Math.max(0.3, Math.min(3.0, Math.round(ratio * 100) / 100));
+    return Math.max(0.3, Math.min(5.0, Math.round(ratio * 100) / 100));
   }
 
   function currentSubCfg() {
@@ -1548,7 +1548,7 @@
           const spanEl = document.createElement("span");
           spanEl.textContent = String(sp.text || "").replace(/\\N/g, "\n");
           spanEl.style.color = sp.color;
-          spanEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scaleX * 2.2))}px ${sp.outline}`;
+          spanEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scale * 2.2))}px ${sp.outline}`;
           spanEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
           lineEl.appendChild(spanEl);
         }
@@ -1583,12 +1583,12 @@
       }
       lineEl.style.fontFamily = `"${fontFam}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
       lineEl.style.fontWeight = "900";
-      lineEl.style.fontSize = `${Math.max(12, Math.round(sz * subCfg.font_scale * scaleX))}px`;
+      lineEl.style.fontSize = `${Math.max(12, Math.round(sz * subCfg.font_scale * scale))}px`;
       lineEl.style.color = pri;
       lineEl.style.background = bgOn ? "rgba(0,0,0,0.55)" : "transparent";
       lineEl.style.padding = bgOn ? "2px 10px" : "0";
       lineEl.style.borderRadius = "6px";
-      lineEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scaleX * 2.2))}px ${outC}`;
+      lineEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scale * 2.2))}px ${outC}`;
       lineEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
     }
     Array.from(ov.querySelectorAll(".sub-overlay-line")).forEach((el) => {
@@ -2916,7 +2916,9 @@
     if ($("#wbMv1")) $("#wbMv1").value = subCfg.mv1 === undefined ? 165 : subCfg.mv1;
     if ($("#wbMv2")) $("#wbMv2").value = subCfg.mv2 === undefined ? 315 : subCfg.mv2;
     if ($("#wbFontSize") && Number(subCfg.font_size) >= 12) $("#wbFontSize").value = String(Math.round(Number(subCfg.font_size)));
-    if ($("#wbFontScale")) $("#wbFontScale").value = String(Math.round(parseFontScaleVal(subCfg.font_scale, 1) * 100));
+    const initScalePct = Math.round(parseFontScaleVal(subCfg.font_scale, 1) * 100);
+    if ($("#wbFontScale")) $("#wbFontScale").value = String(initScalePct);
+    if ($("#wbFontScaleVal")) $("#wbFontScaleVal").textContent = `${initScalePct}%`;
     syncFontNameUi(subCfg.font_name || "Noto Sans SC Black");
     if ($("#wbFontMode")) $("#wbFontMode").value = subCfg.font_mode === "match" ? "match" : "heavy";
     if ($("#wbAutoFollow")) $("#wbAutoFollow").checked = subCfg.auto_follow_pos !== false;
@@ -2925,6 +2927,7 @@
       state.config.subtitles.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || 165);
       state.config.subtitles.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || 315);
       state.config.subtitles.font_scale = $("#wbFontScale") ? parseFontScaleVal($("#wbFontScale").value, 1) : 1;
+      if ($("#wbFontScaleVal")) $("#wbFontScaleVal").textContent = `${Math.round(state.config.subtitles.font_scale * 100)}%`;
       if ($("#wbFontSize")) {
         const rawSz = $("#wbFontSize").value.trim();
         const parsedSz = Number(rawSz);

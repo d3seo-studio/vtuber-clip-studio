@@ -1444,7 +1444,7 @@
       const rowEl = document.querySelector(`.sub-row[data-id="${s.id}"]`);
       if (rowEl) rowEl.classList.add("active-row");
     }
-    const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+    const subCfg = ensureAvailableFont(Object.assign({}, (state.config && state.config.subtitles) || {}));
     subCfg.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || subCfg.mv1 || 165);
     subCfg.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || subCfg.mv2 || 315);
     subCfg.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || subCfg.font_scale || 1);
@@ -1458,6 +1458,10 @@
     const stageW = ($("#videoStage") && $("#videoStage").clientWidth) || 640;
     const scale = stageH / 1080;
     const scaleX = stageW / 1920;
+    // 与压制一致：字号按宽度缩放，底部边距按实际画布比例换算（竖屏不放大）
+    const vidW = v.videoWidth || 1920, vidH = v.videoHeight || 1080;
+    const resScale = vidW / 1920;
+    const bottomPx = (py) => Math.round(stageH * ((1080 - py) * resScale / vidH));
     const bgOn = $("#wbSubBg") && $("#wbSubBg").checked;
     const laidOut = A.layoutActiveSubs ? A.layoutActiveSubs(actives, subCfg) : actives.map((s) => ({ sub: s, cx: 960, py: 800, an: 2, posMode: "", font: "" }));
     const keepIds = new Set();
@@ -1497,7 +1501,7 @@
           lineEl.style.top = `${Math.round(lo.py * scale)}px`;
           lineEl.style.bottom = "auto";
         } else {
-          lineEl.style.bottom = `${Math.round((1080 - lo.py) * scale)}px`;
+          lineEl.style.bottom = `${bottomPx(lo.py)}px`;
           lineEl.style.top = "auto";
         }
       } else {
@@ -1508,15 +1512,15 @@
         lineEl.style.whiteSpace = "pre-wrap";
         lineEl.style.transform = "none";
         lineEl.style.top = "auto";
-        lineEl.style.bottom = `${Math.round((1080 - lo.py) * scale)}px`;
+        lineEl.style.bottom = `${bottomPx(lo.py)}px`;
       }
       lineEl.style.fontFamily = `"${fontFam}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
-      lineEl.style.fontSize = `${Math.max(16, Math.round(sz * subCfg.font_scale * scale))}px`;
+      lineEl.style.fontSize = `${Math.max(12, Math.round(sz * subCfg.font_scale * scaleX))}px`;
       lineEl.style.color = pri;
       lineEl.style.background = bgOn ? "rgba(0,0,0,0.55)" : "transparent";
       lineEl.style.padding = bgOn ? "2px 10px" : "0";
       lineEl.style.borderRadius = "6px";
-      lineEl.style.webkitTextStroke = `${Math.max(2.5, Math.round((baseOw || 7) * scale * 2.2))}px ${outC}`;
+      lineEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((baseOw || 7) * scaleX * 2.2))}px ${outC}`;
       lineEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
     }
     Array.from(ov.querySelectorAll(".sub-overlay-line")).forEach((el) => {
@@ -1790,7 +1794,7 @@
       const name = subCfg.font_name || "Noto Sans SC Black";
       if (document.fonts && !document.fonts.check(`700 20px "${name}"`)) {
         subCfg.font_name = "Microsoft YaHei";
-        showLog("⚠️ 字体未安装，已自动改用微软雅黑", `${name} 未检测到，压制字体改用 Microsoft YaHei，避免被随机顶替`);
+        if (!window.__vcsFontWarned) { window.__vcsFontWarned = true; showLog("⚠️ 字体未安装，已自动改用微软雅黑", `${name} 未检测到，预览与压制统一改用 Microsoft YaHei`); }
       }
     } catch (_) {}
     return subCfg;

@@ -358,7 +358,7 @@
   // Local download helper bridge
   const DOWNLOAD_HELPER_BASE = "http://127.0.0.1:8766";
   async function downloadHelperPing(timeoutMs) {
-    const init = { method: "GET" };
+    const init = { method: "GET", cache: "no-store" };
     let timer = null;
     if (typeof AbortController !== "undefined") {
       const ctrl = new AbortController();
@@ -367,8 +367,10 @@
     }
     try {
       const res = await fetch(`${DOWNLOAD_HELPER_BASE}/ping`, init);
-      if (!res.ok) throw new Error(`本地助手返回异常 (${res.status})`);
+      if (!res.ok) return { ok: false };
       return res.json();
+    } catch (_) {
+      return { ok: false };
     } finally {
       if (timer) clearTimeout(timer);
     }

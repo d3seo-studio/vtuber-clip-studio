@@ -110,7 +110,7 @@ def check_html_ids():
     check("download-helper.py" in html, "页面含本地下载助手说明")
     check("B 站防撞车助手（油猴脚本）" in html, "页面含 B 站防撞车助手卡片")
     check("纯网页轻量版锁定 ≤ 11 分钟切片" in html, "工作台醒目标注「纯网页轻量版锁定 ≤ 11 分钟切片」")
-    check("绝不自动投稿" in html, "明确声明绝不自动投稿")
+    check("绝不自动投稿" not in html, "已移除绝不自动投稿文案")
     check("cfgBiliCookie" not in html, "页面无 SESSDATA 填写入口")
     # 需求 1：移除自动上浮开关
     check('id="wbAutoPos"' not in html and "自动贴原字上方" not in html, "已移除 #wbAutoPos「自动贴原字上方」开关")

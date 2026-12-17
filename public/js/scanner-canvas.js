@@ -366,6 +366,9 @@
           const better = pickBetterBbox(prev, cur, curClean);
           if (better !== undefined) prev.bbox = better;
           if (cur.font_style) prev.font_style = cur.font_style;
+          if (cur.pri_color && (!prev.pri_color || cZh.length > pZh.length)) prev.pri_color = cur.pri_color;
+          if (cur.out_color && (!prev.out_color || cZh.length > pZh.length)) prev.out_color = cur.out_color;
+          if (Array.isArray(cur.spans) && cur.spans.length >= 2 && cZh.length >= pZh.length) prev.spans = cur.spans;
           if (cur.custom_pos && !prev.custom_pos) prev.custom_pos = cur.custom_pos.slice();
           if (curClean && prev.warning) {
             prev.warning = "";

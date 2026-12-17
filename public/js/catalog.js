@@ -1492,11 +1492,12 @@
   "mv1": 165,
   "mv2": 315,
   "mv_big": 230,
-  "auto_follow_pos": false,
-  "auto_match_font": true,
+  "auto_follow_pos": true,
+  "font_mode": "heavy",
+  "auto_match_font": false,
   "font_heavy": "Noto Sans SC Black",
-  "font_round": "YouYuan",
-  "font_serif": "SimSun"
+  "font_round": "Microsoft YaHei Bold",
+  "font_serif": "Noto Sans SC Black"
 };
 
   const DEFAULT_LLM = {
@@ -1606,11 +1607,12 @@
     "mv1": 165,
     "mv2": 315,
     "mv_big": 230,
-    "auto_follow_pos": false,
-    "auto_match_font": true,
+    "auto_follow_pos": true,
+    "font_mode": "heavy",
+    "auto_match_font": false,
     "font_heavy": "Noto Sans SC Black",
-    "font_round": "YouYuan",
-    "font_serif": "SimSun"
+    "font_round": "Microsoft YaHei Bold",
+    "font_serif": "Noto Sans SC Black"
   },
   "delivery": {
     "bio_template": "{url}\n50音都认不全的人也能做的人工不采用纯AI渣熟自用 欢迎纠错\n原日文标题：{orig_title}",

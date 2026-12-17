@@ -2,8 +2,8 @@
  * 1:1 移植自 engine/renderer.py：
  *  - build_ass / buildAssContent
  *  - rgbHexToAss / secToAss / smartWrapZh（>22 字智能折行）
- *  - computeAutoPos（仅手拖 custom_pos 才输出 \an2\pos；默认固定底部 MarginV，不再跟随 bbox 上浮）
- *  - resolveItemFont（仅纯视觉 AI 模式且开启 auto_match_font 时按 heavy|round|serif 覆写）
+ *  - computeAutoPos（手拖 custom_pos 最高优先；纯视觉模式默认贴合原字幕正上方）
+ *  - resolveItemFont（默认统一粗黑体只随原字色；可选仿原字体，禁止幼圆/宋体）
  *  - 92px 多轨防重叠错开
  * 纯原生 JS，无任何构建依赖。
  */
@@ -43,6 +43,70 @@
     const g = (h.slice(2, 4) || "FF").padEnd(2, "0");
     const b = (h.slice(4, 6) || "FF").padEnd(2, "0");
     return `&H00${b}${g}${r}`.toUpperCase();
+  }
+
+  function normalizeHexColor(raw) {
+    let h = String(raw || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map((c) => c + c).join("");
+    if (!/^[0-9a-fA-F]{6}$/.test(h)) return "";
+    return "#" + h.toUpperCase();
+  }
+
+  function defaultOutlineFor(pri) {
+    const h = normalizeHexColor(pri);
+    if (!h) return "#141414";
+    const r = parseInt(h.slice(1, 3), 16), g = parseInt(h.slice(3, 5), 16), b = parseInt(h.slice(5, 7), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum > 0.72 ? "#141414" : "#FFFFFF";
+  }
+
+  function normalizeSpans(item) {
+    const it = item || {};
+    if (!Array.isArray(it.spans) || it.spans.length < 2) return null;
+    const basePri = normalizeHexColor(it.custom_pri || it.pri_color) || "#FFFFFF";
+    const baseOut = normalizeHexColor(it.custom_out || it.out_color) || defaultOutlineFor(basePri);
+    const spans = it.spans.map((sp) => {
+      const text = String((sp && sp.text) || "");
+      const color = normalizeHexColor(sp && (sp.color || sp.pri_color)) || basePri;
+      const outline = normalizeHexColor(sp && (sp.outline || sp.out_color)) || defaultOutlineFor(color) || baseOut;
+      return { text, color, outline };
+    }).filter((sp) => sp.text);
+    if (spans.length < 2) return null;
+    // Stale spans (zh edited since) must not override the current text.
+    const joined = spans.map((sp) => sp.text).join("").replace(/\s+/g, "");
+    const zh = String(it.zh || "").replace(/\\N/g, "").replace(/\s+/g, "");
+    if (zh && joined !== zh) return null;
+    if (new Set(spans.map((sp) => sp.color)).size < 2) return null;
+    return spans;
+  }
+
+  // Wrap multi-colour spans: the \N break lands in the text, never inside a tag.
+  function buildSpansAssText(spans) {
+    const plain = spans.map((sp) => sp.text).join("");
+    let splitAt = -1;
+    if (!plain.includes("\n") && Array.from(plain).length > 22) {
+      const wrapped = smartWrapZh(plain);
+      const idx = wrapped.indexOf("\\N");
+      if (idx > 0) {
+        const left = wrapped.slice(0, idx).trim();
+        if (plain.startsWith(left)) splitAt = left.length;
+      }
+    }
+    let pos = 0, out = "", broke = false;
+    for (const sp of spans) {
+      const tag = `{\\c${rgbHexToAss(sp.color)}\\3c${rgbHexToAss(sp.outline)}}`;
+      let text = sp.text.replace(/\r\n/g, "\\N").replace(/\n/g, "\\N");
+      if (splitAt > pos && splitAt < pos + sp.text.length && !broke) {
+        const cut = splitAt - pos;
+        text = sp.text.slice(0, cut).trimEnd() + "\\N" + sp.text.slice(cut).trimStart();
+        broke = true;
+      } else if (splitAt === pos && !broke && out) {
+        out += "\\N"; broke = true;
+      }
+      out += tag + text;
+      pos += sp.text.length;
+    }
+    return out;
   }
 
   function secToAss(t) {
@@ -113,21 +177,37 @@
   }
 
   // ---------------------------------------------------------------------------
-  // computeAutoPos: only manually dragged custom_pos produces \an2\pos.
-  // Auto-following the OCR bbox was removed; rows without custom_pos stay at
-  // the default bottom MarginV (mv1 / mv2 / mv_big).
+  // computeAutoPos: manual custom_pos always wins. Otherwise, when
+  // auto_follow_pos is on (pure vision mode default), sit just above the
+  // original subtitle bbox (1920x1080 coords), smaller font handled by caller.
   // ---------------------------------------------------------------------------
   function computeAutoPos(item, subCfg) {
     const it = item || {};
+    const cfg = subCfg || {};
     const cp = it.custom_pos;
     if (Array.isArray(cp) && cp.length === 2) {
       const px = Math.round(Number(cp[0]));
       const py = Math.round(Number(cp[1]));
       if (isFinite(px) && isFinite(py)) {
-        return { tag: `\\an2\\pos(${px},${py})`, px, py, an: 2 };
+        return { tag: `\\an2\\pos(${px},${py})`, px, py, an: 2, auto: false, custom: true };
       }
     }
-    return { tag: "", px: null, py: null, an: 2 };
+    if (cfg.auto_follow_pos === false) return { tag: "", px: null, py: null, an: 2, auto: false };
+    const bb = it.bbox;
+    if (Array.isArray(bb) && bb.length === 4) {
+      const [x0, y0, x1, y1] = bb.map(Number);
+      if ([x0, y0, x1, y1].every(isFinite) && x1 > x0 && y1 > y0) {
+        let cx = Math.round((x0 + x1) / 2);
+        cx = Math.abs(cx - 960) <= 120 ? 960 : Math.max(180, Math.min(1740, cx));
+        if (y0 < 120) {
+          const py = Math.min(1020, Math.round(y1 + 12));
+          return { tag: `\\an8\\pos(${cx},${py})`, px: cx, py, an: 8, auto: true };
+        }
+        const py = Math.round(y0 - 12);
+        return { tag: `\\an2\\pos(${cx},${py})`, px: cx, py, an: 2, auto: true };
+      }
+    }
+    return { tag: "", px: null, py: null, an: 2, auto: false };
   }
 
   // ---------------------------------------------------------------------------
@@ -139,36 +219,45 @@
   }
 
   // Returns a copy of subCfg with mode-based gating applied.
-  //  - auto_follow_pos is always false (subtitles pinned to bottom MarginV)
-  //  - non-vision ocr_mode forces auto_match_font = false (unified main font)
+  //  - font_mode "heavy" (default): unified heavy font, colour follows original
+  //  - font_mode "match": imitate original style (vision mode only)
+  //  - auto_follow_pos defaults on in vision mode; explicit false is respected
   function applyModeGate(subCfg, ocrMode) {
     const out = Object.assign({}, subCfg || {});
-    out.auto_follow_pos = false;
     const mode = ocrMode === undefined ? out.ocr_mode : ocrMode;
     if (mode !== undefined && mode !== null && String(mode).trim() !== "") {
       out.ocr_mode = String(mode).trim();
-      if (!isVisionMode(mode)) out.auto_match_font = false;
+      if (!isVisionMode(mode)) {
+        out.auto_match_font = false;
+        out.font_mode = "heavy";
+        out.auto_follow_pos = false;
+      }
     }
+    if (out.font_mode !== "match") out.font_mode = "heavy";
+    out.auto_match_font = out.font_mode === "match";
+    if (out.auto_follow_pos === undefined) out.auto_follow_pos = true;
     return out;
   }
 
-  // ---------------------------------------------------------------------------
-  // resolveItemFont: manual custom_font wins, else auto-match 3 font styles
-  // (only when auto_match_font is on AND ocr_mode is pure vision AI)
-  // ---------------------------------------------------------------------------
+  const BANNED_ROUND = /^(youyuan|kaiti|simkai)$/i;
+  const BANNED_SERIF = /^(simsun|nsimsun|fangsong)$/i;
+
   function resolveItemFont(item, subCfg) {
     const it = item || {};
-    const cfg = subCfg || {};
+    const cfg = applyModeGate(subCfg || {});
     if (it.custom_font) return String(it.custom_font);
-    if (cfg.ocr_mode !== undefined && cfg.ocr_mode !== null && String(cfg.ocr_mode).trim() !== "" && !isVisionMode(cfg.ocr_mode)) {
-      return "";
+    if (cfg.font_mode !== "match") return "";
+    const heavy = String(cfg.font_heavy || cfg.font_name || "Noto Sans SC Black");
+    const fs = String(it.font_style || "").trim().toLowerCase();
+    if (fs === "round") {
+      const f = String(cfg.font_round || "");
+      return (!f || BANNED_ROUND.test(f)) ? "Microsoft YaHei Bold" : f;
     }
-    if (cfg.auto_match_font !== false) {
-      const fs = String(it.font_style || "").trim().toLowerCase();
-      if (fs === "round") return String(cfg.font_round || "YouYuan");
-      if (fs === "serif") return String(cfg.font_serif || "SimSun");
-      if (fs === "heavy") return String(cfg.font_name || cfg.font_heavy || "Noto Sans SC Black");
+    if (fs === "serif") {
+      const f = String(cfg.font_serif || "");
+      return (!f || BANNED_SERIF.test(f)) ? heavy : f;
     }
+    if (fs === "heavy") return heavy;
     return "";
   }
 
@@ -241,11 +330,26 @@
       const overrides = [];
       const autoFont = resolveItemFont(item, cfg);
       if (autoFont) overrides.push(`\\fn${autoFont}`);
-      if (item.custom_size) overrides.push(`\\fs${Math.trunc(Number(item.custom_size))}`);
-      if (item.custom_pri) overrides.push(`\\c${rgbHexToAss(item.custom_pri)}`);
-      if (item.custom_out) overrides.push(`\\3c${rgbHexToAss(item.custom_out)}`);
-
       const pos = computeAutoPos(item, cfg);
+      const baseStyleKey = style.replace(/_(1L|2L|BIG)$/, "");
+      const basePal = pal[baseStyleKey] || pal.WHITE || ["#FFFFFF", "#141414", 72, 7];
+      if (item.custom_size) {
+        overrides.push(`\\fs${Math.trunc(Number(item.custom_size))}`);
+      } else if (pos.auto) {
+        // Auto-fit rows sit above the original: one size smaller, thinner outline.
+        const smallSz = Math.max(44, Math.min(62, Math.round(Number(basePal[2] || 72) * 0.78)));
+        overrides.push(`\\fs${Math.max(12, Math.round(smallSz * fontScale))}`);
+        const bord = Math.max(2, Math.round(Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) * resScale));
+        overrides.push(`\\bord${bord}`);
+      }
+      const spans = normalizeSpans(item);
+      if (!spans) {
+        const pri = normalizeHexColor(item.custom_pri || item.pri_color);
+        const outC = normalizeHexColor(item.custom_out || item.out_color) || (pri ? defaultOutlineFor(pri) : "");
+        if (pri) overrides.push(`\\c${rgbHexToAss(pri)}`);
+        if (outC && (item.custom_out || item.out_color || pri)) overrides.push(`\\3c${rgbHexToAss(outC)}`);
+      }
+
       let posTag = pos.tag;
       let styleMv;
       if (style.endsWith("_2L")) styleMv = mv2;
@@ -253,12 +357,10 @@
       else styleMv = mv1;
 
       let cx, curPy, usingPos;
-      let hasCustomPos = false;
       if (pos.px !== null && pos.py !== null) {
         cx = pos.px;
         curPy = pos.py;
         usingPos = true;
-        hasCustomPos = true;
       } else {
         cx = 960;
         const effMv = mvOverride > 0 ? mvOverride : styleMv;
@@ -290,17 +392,14 @@
           }
         }
         if (!moved) curPy = Math.trunc(Math.max(80, Math.min(990, curPy - 92)));
-        if (usingPos && posTag) {
-          posTag = posTag.replace(/\\pos\(\s*-?\d+\s*,\s*-?\d+\s*\)/, () => `\\pos(${cx},${curPy})`);
-        } else {
-          usingPos = true;
-          posTag = `\\an2\\pos(${cx},${curPy})`;
-        }
+        if (!usingPos) usingPos = true;
       }
 
-      if (hasCustomPos && posTag) {
-        // Manually dragged rows keep their exact \an2\pos coordinates.
-        overrides.push(posTag);
+      if (usingPos) {
+        // Design coords are 1920x1080; scale into the actual PlayRes canvas.
+        const outPx = Math.round(cx * resScale);
+        const outPy = Math.round(curPy * (playResY / 1080));
+        overrides.push(`\\an${pos.an || 2}\\pos(${outPx},${outPy})`);
         mvOverride = 0;
       } else {
         const origMv = mvOverride > 0 ? mvOverride : styleMv;
@@ -313,7 +412,8 @@
       placed.push({ start, end, cx, py: curPy });
 
       const prefix = overrides.length ? `{${overrides.join("")}}` : "";
-      const wrapped = smartWrapZh(zh).replace(/\r\n/g, "\\N").replace(/\n/g, "\\N");
+      const wrapped = spans ? buildSpansAssText(spans)
+        : smartWrapZh(zh).replace(/\r\n/g, "\\N").replace(/\n/g, "\\N");
       const zhClean = prefix + wrapped;
       lines.push(`Dialogue: 0,${secToAss(start)},${secToAss(end)},${style},,0,0,${mvOverride},,${zhClean}`);
     }
@@ -356,7 +456,7 @@
       let cx = 960, cy, an = 2;
       if (pos.px !== null && pos.py !== null) {
         cx = pos.px; cy = pos.py; an = pos.an;
-        posMode = "custom";
+        posMode = pos.custom ? "custom" : "auto";
       } else {
         const mv = st.endsWith("_2L") ? mv2 : st.endsWith("_BIG") ? mvBig : mv1;
         cy = Math.trunc(1080 - mv);
@@ -368,10 +468,20 @@
         while (cand >= 80) { if (!collides(cand)) { cy = cand; moved = true; break; } cand -= 92; }
         if (!moved) { cand = cy + 92; while (cand <= 990) { if (!collides(cand)) { cy = cand; moved = true; break; } cand += 92; } }
         if (!moved) cy = Math.max(80, Math.min(990, cy - 92));
-        if (!posMode) { posMode = "auto"; an = 2; cx = 960; }
+        if (!posMode) { posMode = "stagger"; an = 2; cx = 960; }
       }
       placed.push({ cx, py: cy });
-      out.push({ sub: active, cx, py: cy, an, posMode, font: resolveItemFont(active, cfg) });
+      const pal = palette();
+      const baseKey = String(active.style || "WHITE_1L").toUpperCase().replace(/_(1L|2L|BIG)$/, "");
+      const basePal = pal[baseKey] || pal.WHITE || ["#FFFFFF", "#141414", 72, 7];
+      const autoFit = posMode === "auto" && !active.custom_size;
+      out.push({
+        sub: active, cx, py: cy, an, posMode, font: resolveItemFont(active, cfg),
+        fontSize: active.custom_size ? Number(active.custom_size)
+          : autoFit ? Math.max(44, Math.min(62, Math.round(Number(basePal[2] || 72) * 0.78))) : Number(basePal[2] || 72),
+        outlineWidth: autoFit ? Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) : Number(basePal[3] || 7),
+        spans: normalizeSpans(active),
+      });
     }
     return out;
   }
@@ -382,6 +492,10 @@
     secToAss,
     secToSrt,
     smartWrapZh,
+    normalizeHexColor,
+    defaultOutlineFor,
+    normalizeSpans,
+    buildSpansAssText,
     computeAutoPos,
     isVisionMode,
     applyModeGate,

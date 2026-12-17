@@ -119,6 +119,14 @@
     const fps = Number(merged.scan.scan_fps || 2);
     merged.scan.scan_fps = Math.max(1, Math.min(10, Math.round(fps)));
     merged.subtitles = merged.subtitles || {};
+    if (!merged._subtitle_style_v2) {
+      merged.subtitles.font_mode = "heavy";
+      merged.subtitles.auto_match_font = false;
+      merged.subtitles.auto_follow_pos = true;
+      if (/^(YouYuan|KaiTi)$/i.test(String(merged.subtitles.font_round || ""))) merged.subtitles.font_round = "Microsoft YaHei Bold";
+      if (/^SimSun$/i.test(String(merged.subtitles.font_serif || ""))) merged.subtitles.font_serif = merged.subtitles.font_name || "Noto Sans SC Black";
+      merged._subtitle_style_v2 = true;
+    }
     merged.download = merged.download || {};
     if (typeof merged.download.save_dir !== "string") {
       merged.download.save_dir = getDownloadDir();

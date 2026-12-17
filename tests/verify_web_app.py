@@ -705,32 +705,39 @@ const evs2 = [
 const m2 = S.mergeDuplicateEvents(evs2);
 rec(m2.length === 1 && m2[0].warning === "" && m2[0].zh === "啊", "mergeDuplicateEvents 干净帧清除 warning");
 
-// (e) computeAutoPos：仅手拖 custom_pos 才输出 \an2\pos，bbox 不再自动上浮
+// (e) computeAutoPos：贴合原字幕正上方，手拖 custom_pos 最高优先
 const pLow = A.computeAutoPos({ bbox: [100, 700, 800, 760] }, { auto_follow_pos: true });
-rec(pLow.tag === "" && pLow.px === null && pLow.py === null, "computeAutoPos 无 custom_pos 时即使有 bbox 也不上浮", pLow.tag);
+rec(pLow.tag === "\\an2\\pos(450,688)" && pLow.auto === true, "computeAutoPos 贴合原字幕正上方留12px", pLow.tag);
+const pSnap = A.computeAutoPos({ bbox: [700, 800, 1300, 880] }, { auto_follow_pos: true });
+rec(pSnap.px === 960 && pSnap.py === 788, "computeAutoPos 中心±120吸附960", pSnap.tag);
 const pTop = A.computeAutoPos({ bbox: [100, 40, 800, 100] }, { auto_follow_pos: true });
-rec(pTop.tag === "" && pTop.px === null && pTop.py === null, "computeAutoPos 顶部 bbox 不再生成 \\an8\\pos", pTop.tag);
+rec(pTop.tag === "\\an8\\pos(450,112)", "computeAutoPos 顶部 bbox 切到正下方 \\an8\\pos", pTop.tag);
+const pOff = A.computeAutoPos({ bbox: [100, 700, 800, 760] }, { auto_follow_pos: false });
+rec(pOff.tag === "" && pOff.px === null, "computeAutoPos 关闭贴合时固定底部", pOff.tag);
 const pCustom = A.computeAutoPos({ custom_pos: [600, 500], bbox: [100, 700, 800, 760] }, { auto_follow_pos: false });
 rec(pCustom.tag === "\\an2\\pos(600,500)", "computeAutoPos 手拖 custom_pos 生效", pCustom.tag);
-rec(globalThis.VCSCatalog.DEFAULT_SUBTITLES.auto_follow_pos === false, "catalog.DEFAULT_SUBTITLES.auto_follow_pos 默认 false");
-rec(globalThis.VCSCatalog.DEFAULT_CONFIG.subtitles.auto_follow_pos === false, "catalog.DEFAULT_CONFIG.subtitles.auto_follow_pos 默认 false");
+rec(globalThis.VCSCatalog.DEFAULT_SUBTITLES.auto_follow_pos === true && globalThis.VCSCatalog.DEFAULT_SUBTITLES.font_mode === "heavy", "catalog 默认贴合开启+统一粗黑体");
+rec(globalThis.VCSCatalog.DEFAULT_CONFIG.subtitles.auto_follow_pos === true && globalThis.VCSCatalog.DEFAULT_CONFIG.subtitles.font_mode === "heavy", "catalog DEFAULT_CONFIG 默认贴合开启+统一粗黑体");
 
 // (f) resolveItemFont 3 tiers
-const subCfg = { font_name: "Noto Sans SC Black", font_heavy: "Noto Sans SC Black", font_round: "YouYuan", font_serif: "SimSun", auto_match_font: true };
-rec(A.resolveItemFont({ font_style: "heavy" }, subCfg) === "Noto Sans SC Black", "字体风格 heavy 映射 Noto Sans SC Black");
-rec(A.resolveItemFont({ font_style: "round" }, subCfg) === "YouYuan", "字体风格 round 映射 YouYuan");
-rec(A.resolveItemFont({ font_style: "serif" }, subCfg) === "SimSun", "字体风格 serif 映射 SimSun");
+const subCfg = { font_name: "Noto Sans SC Black", font_heavy: "Noto Sans SC Black", font_round: "YouYuan", font_serif: "SimSun", font_mode: "match", ocr_mode: "vision_api" };
+rec(A.resolveItemFont({ font_style: "heavy" }, subCfg) === "Noto Sans SC Black", "仿原模式 heavy 映射粗黑体");
+rec(A.resolveItemFont({ font_style: "round" }, subCfg) === "Microsoft YaHei Bold", "仿原模式 round 禁止 YouYuan 回退粗黑");
+rec(A.resolveItemFont({ font_style: "serif" }, subCfg) === "Noto Sans SC Black", "仿原模式 serif 禁止 SimSun 回退粗黑");
+rec(A.resolveItemFont({ font_style: "round" }, Object.assign({}, subCfg, { font_mode: "heavy" })) === "", "默认统一粗黑体不切字体");
 rec(A.resolveItemFont({ font_style: "round", custom_font: "SimHei" }, subCfg) === "SimHei", "手选 custom_font 优先于自动字体");
-rec(A.resolveItemFont({ font_style: "round" }, { auto_match_font: false, font_name: "X" }) === "", "关闭自动字体时不覆写");
+rec(A.resolveItemFont({ font_style: "round" }, { font_mode: "heavy", font_name: "X" }) === "", "统一粗黑体时不覆写");
 // 非纯 AI 模式强制统一主字体；仅 vision_api 允许自动切字体
 rec(A.resolveItemFont({ font_style: "round" }, Object.assign({}, subCfg, { ocr_mode: "audio_asr" })) === "", "非纯 AI 模式（audio_asr）统一主字体不切 YouYuan");
 rec(A.resolveItemFont({ font_style: "serif" }, Object.assign({}, subCfg, { ocr_mode: "scan_only" })) === "", "非纯 AI 模式（scan_only）统一主字体不切 SimSun");
-rec(A.resolveItemFont({ font_style: "round" }, Object.assign({}, subCfg, { ocr_mode: "vision_api" })) === "YouYuan", "纯视觉 AI 模式（vision_api）允许自动切字体");
+rec(A.resolveItemFont({ font_style: "round" }, Object.assign({}, subCfg, { ocr_mode: "vision_api" })) === "Microsoft YaHei Bold", "纯视觉 AI 仿原模式 round 用粗圆回退");
 rec(A.resolveItemFont({ font_style: "round", custom_font: "SimHei" }, Object.assign({}, subCfg, { ocr_mode: "audio_asr" })) === "SimHei", "非纯 AI 模式仍尊重手选 custom_font");
 const gateNonVision = A.applyModeGate({ auto_match_font: true, auto_follow_pos: true }, "audio_asr");
 rec(gateNonVision.auto_match_font === false && gateNonVision.auto_follow_pos === false, "applyModeGate 非 vision_api 强制关闭 auto_match_font 与 auto_follow_pos");
-const gateVision = A.applyModeGate({ auto_match_font: true, auto_follow_pos: true }, "vision_api");
-rec(gateVision.auto_match_font === true && gateVision.auto_follow_pos === false, "applyModeGate vision_api 保留 auto_match_font 且关闭 auto_follow_pos");
+const gateVision = A.applyModeGate({ font_mode: "match", auto_follow_pos: true }, "vision_api");
+rec(gateVision.auto_match_font === true && gateVision.auto_follow_pos === true, "applyModeGate vision_api 保留仿原字体与贴合");
+const gateDefault = A.applyModeGate({}, "vision_api");
+rec(gateDefault.font_mode === "heavy" && gateDefault.auto_follow_pos === true, "applyModeGate 默认统一粗黑+贴合开启");
 
 // (g) buildAssContent
 const longZh = "这是一句非常非常长的中文字幕测试句子，用来验证超过二十二个字时会不会自动折行并尽量保持两行平衡。";
@@ -746,12 +753,10 @@ const dialogues = lines.filter(l => l.startsWith("Dialogue: "));
 rec(ass.includes("[Script Info]") && ass.includes("PlayResX: 1920") && ass.includes("PlayResY: 1080"), "ASS 头部与 1920x1080 分辨率");
 rec(styles.length === 48, "48 条 Style（16 配色 × 3 档：1L/2L/BIG）", "实际=" + styles.length);
 rec(dialogues.length === 3, "空 zh 行不输出 Dialogue", "实际=" + dialogues.length);
-rec(!/\\an8\\pos/.test(ass) && !/\\an2\\pos/.test(ass), "无 custom_pos 时即使有 bbox 也不输出任何 \\pos（固定底部）");
-rec(dialogues[0].includes("{\\fnYouYuan}测试甲") && dialogues[0].includes(",WHITE_1L,,0,0,0,,"), "第 1 行 round 字体覆写 + 默认底部 MarginV（沿用 Style 165）", dialogues[0].slice(0, 120));
-rec(dialogues[1].includes("{\\fnSimHei}"), "第 2 行手选 SimHei 字体覆写", dialogues[1].slice(0, 120));
-const mMv2 = dialogues[1].match(/,YELLOW_1L,,0,0,(\d+),,/);
-rec(mMv2 && Number(mMv2[1]) === 165 + 92, "第 2 行同屏 92px 防重叠：MarginV 165 → 257", mMv2 ? mMv2[0] : "");
-rec(mMv2 && Number(mMv2[1]) - 165 === 92, "第 2 行与第 1 行精确垂直错开 92px（165 → 257）", mMv2 ? mMv2[1] : "");
+rec(dialogues[0].includes("\\an2\\pos(450,688)") && dialogues[0].includes("\\fs56"), "第 1 行贴合原字幕上方+字号小一号\\fs56", dialogues[0].slice(0, 140));
+rec(!ass.includes("\\fnYouYuan") && !ass.includes("\\fnSimSun"), "默认统一粗黑体不输出幼圆/宋体");
+rec(dialogues[1].includes("{\\fnSimHei"), "第 2 行手选 SimHei 字体覆写", dialogues[1].slice(0, 120));
+rec(dialogues[1].includes("\\pos(450,596)"), "第 2 行同屏 92px 防重叠错开", dialogues[1].slice(0, 140));
 rec(dialogues[2].includes("\\c&H000000FF") && dialogues[2].includes("\\3c&H0000FF00") && dialogues[2].includes("\\fs80"), "自定义字色/描边/字号覆写", dialogues[2].slice(0, 120));
 rec(dialogues[2].includes("\\N"), "超 22 字自动折行输出 \\N");
 rec(dialogues[0].includes("Dialogue: 0,0:00:00.00,0:00:05.00,WHITE_1L,,0,0,0,,"), "Dialogue 时间与样式格式正确", dialogues[0].slice(0, 70));
@@ -760,7 +765,7 @@ const assCustom = A.buildAssContent([
   { id: 1, start: 0, end: 2, zh: "手拖行", style: "WHITE_1L", custom_pos: [640, 500], bbox: [100, 700, 800, 760] }
 ], { font_name: "Noto Sans SC Black", mv1: 165, mv2: 315, mv_big: 230, font_scale: 1.0 });
 const dCustom = assCustom.split("\n").find(l => l.startsWith("Dialogue: "));
-rec(dCustom && dCustom.includes("{\\an2\\pos(640,500)}手拖行") && dCustom.includes(",WHITE_1L,,0,0,0,,"), "custom_pos 行输出 \\an2\\pos(640,500) 且 MarginV 清零", dCustom || "");
+rec(dCustom && dCustom.includes("\\an2\\pos(640,500)") && dCustom.includes(",WHITE_1L,,0,0,0,,"), "custom_pos 行优先于贴合输出 \\an2\\pos(640,500)", dCustom || "");
 // 非纯 AI 模式导出 ASS 强制统一主字体
 const assNonVision = A.buildAssContent([
   { id: 1, start: 0, end: 2, zh: "非纯AI甲", style: "WHITE_1L", font_style: "round" },
@@ -769,23 +774,30 @@ const assNonVision = A.buildAssContent([
 rec(!assNonVision.includes("\\fnYouYuan") && !assNonVision.includes("\\fnSimSun"), "非纯 AI 模式导出 ASS 不输出 YouYuan/SimSun 字体覆写");
 const assVision = A.buildAssContent([
   { id: 1, start: 0, end: 2, zh: "纯AI甲", style: "WHITE_1L", font_style: "round" }
-], { font_name: "Noto Sans SC Black", font_round: "YouYuan", font_serif: "SimSun", mv1: 165, mv2: 315, mv_big: 230, auto_match_font: true, ocr_mode: "vision_api" });
-rec(assVision.includes("\\fnYouYuan"), "纯视觉 AI 模式导出 ASS 允许输出 YouYuan 字体覆写");
+], { font_name: "Noto Sans SC Black", font_round: "YouYuan", font_serif: "SimSun", mv1: 165, mv2: 315, mv_big: 230, font_mode: "match", ocr_mode: "vision_api" });
+rec(assVision.includes("\\fnMicrosoft YaHei Bold") && !assVision.includes("YouYuan"), "纯视觉 AI 仿原模式 round 回退粗黑不输出 YouYuan");
+// 单色原字色 + 多色 spans
+const assColor = A.buildAssContent([
+  { id: 1, start: 0, end: 2, zh: "前半句后半句", style: "WHITE_1L", bbox: [400, 800, 1520, 880], spans: [{ text: "前半句", color: "#FFFFFF", outline: "#141414" }, { text: "后半句", color: "#B42838", outline: "#FFFFFF" }] },
+  { id: 2, start: 3, end: 5, zh: "黄字句", style: "WHITE_1L", pri_color: "#FFE45C" }
+], { font_name: "Noto Sans SC Black", ocr_mode: "vision_api" });
+const dColor = assColor.split("\n").filter(l => l.startsWith("Dialogue: "));
+rec(dColor[0].includes("{\\c&H00FFFFFF\\3c&H00141414}前半句{\\c&H003828B4\\3c&H00FFFFFF}后半句") && dColor[0].includes("\\an2\\pos(960,788)") && dColor[0].includes("\\fs56"), "多色句分段\\c/\\3c+贴合+小字号", dColor[0]);
+rec(dColor[1].includes("\\c&H005CE4FF") && dColor[1].includes("\\3c&H00141414"), "单色 pri_color 输出且黄字配黑边", dColor[1]);
 // layoutActiveSubs：无 custom_pos 默认底部，custom_pos 才定位，且模式门控字体
 const layDefault = A.layoutActiveSubs([
   { id: 1, style: "WHITE_1L", bbox: [100, 700, 800, 760], font_style: "round" },
   { id: 2, style: "WHITE_1L", bbox: [100, 700, 800, 760] }
 ], { mv1: 165, mv2: 315, mv_big: 230, auto_follow_pos: true, auto_match_font: true, font_round: "YouYuan", ocr_mode: "vision_api" });
-rec(layDefault[0].posMode === "" && layDefault[0].py === 915, "layoutActiveSubs 无 custom_pos 固定底部 1080-165=915", JSON.stringify({ py: layDefault[0].py, posMode: layDefault[0].posMode }));
-rec(layDefault[1].py === 915 - 92, "layoutActiveSubs 同屏多轨底部仍按 92px 错开（915 → 823）", String(layDefault[1].py));
-rec(layDefault[0].font === "YouYuan", "layoutActiveSubs vision_api 允许自动字体");
+rec(layDefault[0].posMode === "auto" && layDefault[0].py === 688 && layDefault[0].fontSize === 56, "layoutActiveSubs 贴合上方688+小字号56", JSON.stringify(layDefault[0]));
+rec(layDefault[1].py === 688 - 92, "layoutActiveSubs 同屏多轨按 92px 错开", String(layDefault[1].py));
+rec(layDefault[0].font === "", "layoutActiveSubs 默认统一粗黑体");
 const layCustom = A.layoutActiveSubs([{ id: 1, style: "WHITE_1L", custom_pos: [600, 500] }], { mv1: 165, mv2: 315, mv_big: 230 });
 rec(layCustom[0].posMode === "custom" && layCustom[0].cx === 600 && layCustom[0].py === 500, "layoutActiveSubs custom_pos 定位生效");
 const layNonVision = A.layoutActiveSubs([{ id: 1, style: "WHITE_1L", font_style: "round" }], { mv1: 165, mv2: 315, mv_big: 230, auto_match_font: true, font_round: "YouYuan", ocr_mode: "scan_only" });
 rec(layNonVision[0].font === "", "layoutActiveSubs 非纯 AI 模式强制统一主字体");
-// 默认配置（未传 ocr_mode）允许自动字体：round + 手选 SimHei
 const assFonts = new Set([].concat(...dialogues.map(d => (d.match(/\\fn([^\\}]+)/g) || []).map(x => x.slice(3)))));
-rec(assFonts.has("YouYuan") && assFonts.has("SimHei"), "默认配置下 round 与手选 SimHei 字体覆写均输出", [...assFonts].join(","));
+rec(!assFonts.has("YouYuan") && assFonts.has("SimHei"), "默认统一粗黑仅手选字体覆写", [...assFonts].join(","));
 const srt = A.buildSrtContent([{ start: 0, end: 1.5, zh: "第一句\\N第二行" }, { start: 62, end: 65.25, zh: "第二句" }]);
 rec(srt.includes("1\r\n00:00:00,000 --> 00:00:01,500\r\n第一句\r\n第二行") && srt.includes("00:01:02,000 --> 00:01:05,250"), "buildSrtContent 输出正确 SRT", srt.replace(/\r?\n/g, "|").slice(0, 80));
 
@@ -796,7 +808,10 @@ rec(parsed[2] && parsed[2][2] === "round", "parseVisionRowsEx 管道行并识别
 rec(parsed[4] && parsed[4][2] === "serif", "parseVisionRowsEx 多空格行并识别 serif");
 rec(parsed[5] && parsed[5][1] === "Umingu", "parseVisionRowsEx 忽略 ``` 行且保留未知名词 Umingu");
 const prompt = AI.buildVisionOcrPrompt("- うみんぐ → うみんぐ", "原标题");
-rec(prompt.includes("发饰") && prompt.includes("严禁强行汉字音译") && prompt.includes("heavy（粗黑/综艺醒目）") && prompt.includes("TAB"), "视觉 Prompt 含 4 条铁律与 3 档字体");
+const parsedColor = AI.parseVisionRowsEx('1\tあ\t前半句后半句\theavy\t#FFFFFF\t#141414\t[{"text":"前半句","color":"#FFFFFF","outline":"#141414"},{"text":"后半句","color":"#B42838","outline":"#FFFFFF"}]\n2\tい\t黄字\tround\t#FFE45C');
+rec(parsedColor[1].pri_color === "#FFFFFF" && parsedColor[1].spans && parsedColor[1].spans.length === 2 && parsedColor[1].spans[1].color === "#B42838", "parseVisionRowsEx 解析 pri/out/spans");
+rec(parsedColor[2].pri_color === "#FFE45C" && parsedColor[2].out_color === "#141414", "parseVisionRowsEx 单色缺描边自动配黑边");
+rec(prompt.includes("发饰") && prompt.includes("严禁强行汉字音译") && prompt.includes("pri_color") && prompt.includes("分段 JSON"), "视觉 Prompt 含原字色与分段多色要求");
 const auditPrompt = AI.buildAuditPrompt("g", "t", "1|ja|zh");
 rec(auditPrompt.includes("polish_fixes") && auditPrompt.includes("warnings") && auditPrompt.includes("anti_clickbait_titles") && auditPrompt.includes("cast_and_tags") && auditPrompt.includes("literal_title"), "Stage 3.5 Prompt 含 5 件套字段");
 
@@ -1082,7 +1097,7 @@ def check_compliance():
     # README / MUSE_DEPLOY 双版本文档校验
     readme_checks = [
         ("在线网页轻量版" in readme and "本地 GPU 完整版" in readme, "README 同时介绍网页轻量版与本地 GPU 完整版"),
-        ("VTuber-Clip-Studio-v0.1.4.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
+        ("VTuber-Clip-Studio-v0.1.5.zip" in readme and "Releases" in readme, "README 含本地版 Release 下载引导"),
         ("11 分钟" in readme and "660" in readme, "README 说明网页版 11 分钟（660 秒）硬锁"),
         ("一键安装依赖.bat" in readme and "启动_ClipStudio.pyw" in readme, "README 说明本地版 Windows 解压即用启动方式"),
         ("h264_nvenc" in readme and "output_zh.mp4" in readme and "压制前验 4 帧" in readme, "README 说明本地版 NVENC 压制与压制前验 4 帧"),

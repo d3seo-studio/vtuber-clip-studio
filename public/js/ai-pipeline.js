@@ -55,6 +55,46 @@
     return "heavy";
   }
 
+
+  function normalizeHexColor(raw) {
+    let h = String(raw || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map((c) => c + c).join("");
+    return /^[0-9a-fA-F]{6}$/.test(h) ? "#" + h.toUpperCase() : "";
+  }
+
+  function defaultOutlineFor(pri) {
+    const h = normalizeHexColor(pri);
+    if (!h) return "#141414";
+    const lum = (0.299 * parseInt(h.slice(1, 3), 16) + 0.587 * parseInt(h.slice(3, 5), 16) + 0.114 * parseInt(h.slice(5, 7), 16)) / 255;
+    return lum > 0.72 ? "#141414" : "#FFFFFF";
+  }
+
+  function normalizeSpans(raw, zh) {
+    let arr = raw;
+    if (typeof arr === "string") {
+      const t = arr.trim();
+      if (!t || t === "-" || t === "[]") return null;
+      try { arr = JSON.parse(t); } catch (_) { return null; }
+    }
+    if (!Array.isArray(arr) || arr.length < 2) return null;
+    const spans = arr.map((sp) => {
+      const text = String((sp && sp.text) || "");
+      const color = normalizeHexColor(sp && (sp.color || sp.pri_color)) || "#FFFFFF";
+      const outline = normalizeHexColor(sp && (sp.outline || sp.out_color)) || defaultOutlineFor(color);
+      return { text, color, outline };
+    }).filter((sp) => sp.text);
+    if (spans.length < 2 || new Set(spans.map((sp) => sp.color)).size < 2) return null;
+    const joined = spans.map((sp) => sp.text).join("").replace(/\s+/g, "");
+    const want = String(zh || "").replace(/\\N/g, "").replace(/\s+/g, "");
+    if (want && joined !== want) return null;
+    return spans;
+  }
+
+  const COLOR_PROMPT =
+    "同时精确识别每条原字幕的主色与描边色：第 5 列 pri_color、第 6 列 out_color，均写 #RRGGBB（白字配黑边 #141414，彩字/深色字配白边 #FFFFFF，按画面实际颜色估，不要只写颜色名）。" +
+    "如果一句话内有 2 种及以上字色（前半句白字后半句红/黄强调、双人同屏不同色等），第 7 列输出分段 JSON 数组，text 是中文翻译的对应片段、各段拼起来必须等于第 3 列中文：" +
+    '[{"text":"前半句","color":"#FFFFFF","outline":"#141414"},{"text":"后半句","color":"#B42838","outline":"#FFFFFF"}]；单色句第 7 列写 -。\n';
+
   function parseVisionRowsEx(content) {
     const parsed = {};
     for (const rawLine of String(content || "").split(/\r?\n/)) {
@@ -100,8 +140,19 @@
         }
       }
       const fontStyle = styleRaw ? normalizeFontStyle(styleRaw) : "heavy";
+      // Optional colour columns (old 4-column rows still parse): pri, out, spans JSON.
+      let priColor = normalizeHexColor(parts[4]);
+      let outColor = normalizeHexColor(parts[5]);
+      const spansRaw = parts.length >= 7 ? parts.slice(6).join("\t") : "";
+      const spans = normalizeSpans(spansRaw, zhT);
+      if (spans && !priColor) { priColor = spans[0].color; outColor = outColor || spans[0].outline; }
+      if (priColor && !outColor) outColor = defaultOutlineFor(priColor);
       if (jaT && !/^(无|空|无字幕|なし|none|-+)$/i.test(jaT)) {
-        parsed[eid] = [jaT, zhT, fontStyle];
+        const row = [jaT, zhT, fontStyle];
+        if (priColor) row.pri_color = priColor;
+        if (outColor) row.out_color = outColor;
+        if (spans) row.spans = spans;
+        parsed[eid] = row;
       }
     }
     return parsed;
@@ -115,9 +166,9 @@
       "重要过滤规则：请忽略角色立绘发饰/衣服文字/背景招牌/游戏 UI/频道水印等装饰性文字（例如发卡上的英文词等），只识别并翻译真正的说话字幕；如果某一行没有说话字幕，直接跳过该编号不要输出。\n" +
       "未知名词/自创昵称规则：遇到词表外的不明专有名词、主播自创可爱自称或圈内造词（如 うみんぐ / Umingu、うみんぎんぐ 等），严禁强行汉字音译或瞎直译（如不要翻成「乌明咕」「积明金咕」），请保留原假名或罗马音。\n" +
       "同时判断每条原文字体风格倾向，在第 4 列输出以下三档之一：" +
-      "heavy（粗黑/综艺醒目）、round（圆润/可爱手写）、serif（宋体/衬线严肃）。\n" +
-      "严格按如下 4 列制表符（TAB）格式输出，每行一条，不要输出任何多余解释或代码块标记：\n" +
-      "<编号数字>\t<日文原文>\t<中文翻译>\t<字体风格 heavy|round|serif>"
+      "heavy（粗黑/综艺醒目）、round（圆润/可爱手写）、serif（宋体/衬线严肃）。\n" + COLOR_PROMPT +
+      "严格按如下 7 列制表符（TAB）格式输出，每行一条，不要输出任何多余解释或代码块标记：\n" +
+      "<编号数字>\t<日文原文>\t<中文翻译>\t<字体风格 heavy|round|serif>\t<pri_color #RRGGBB>\t<out_color #RRGGBB>\t<分段JSON或->"
     );
   }
 
@@ -129,9 +180,9 @@
       "重要过滤规则：请忽略角色立绘发饰/衣服文字/背景招牌/游戏界面/小地图/频道水印等非台词杂字（例如发卡上的英文词等），只保留真正的说话字幕。\n" +
       "未知名词/自创昵称规则：遇到词表外的不明专有名词、主播自创可爱自称或圈内造词（如 うみんぐ / Umingu、うみんぎんぐ 等），严禁强行汉字音译或瞎直译（如不要翻成「乌明咕」「积明金咕」），请保留原假名或罗马音。\n" +
       "同时判断每条原文字体风格倾向，在第 4 列输出以下三档之一：" +
-      "heavy（粗黑/综艺醒目）、round（圆润/可爱手写）、serif（宋体/衬线严肃）。\n" +
-      "严格按如下 4 列制表符（TAB）格式输出，每行一条，不要输出多余解释：\n" +
-      "<编号数字>\t<日文原文>\t<中文翻译>\t<字体风格 heavy|round|serif>"
+      "heavy（粗黑/综艺醒目）、round（圆润/可爱手写）、serif（宋体/衬线严肃）。\n" + COLOR_PROMPT +
+      "严格按如下 7 列制表符（TAB）格式输出，每行一条，不要输出多余解释：\n" +
+      "<编号数字>\t<日文原文>\t<中文翻译>\t<字体风格 heavy|round|serif>\t<pri_color #RRGGBB>\t<out_color #RRGGBB>\t<分段JSON或->"
     );
   }
 
@@ -142,7 +193,8 @@
       "注意：输入日文可能来自 OCR（偶有错字，或混入角色立绘发饰/衣服文字/游戏 UI/频道水印等非台词杂字，如发卡上的英文词等）。" +
       "请结合前后文自动剔除这些非台词杂字并顺手修正明显错别字，只翻译真正的说话字幕，翻成自然接地气的 B 站管人熟肉中文（不要用斜杠 / 凑字）。\n" +
       "未知名词/自创昵称规则：遇到词表外的不明专有名词、主播自创可爱自称或圈内造词（如 うみんぐ / Umingu、うみんぎんぐ 等），严禁强行汉字音译或瞎直译（如不要翻成「乌明咕」「积明金咕」），请保留原假名或罗马音。\n" +
-      "严格输出 2 列制表符格式：<id>\\t<中文翻译>，不要多余说明：\n\n" + linesIn
+      "严格输出制表符格式：<id>\\t<中文翻译>，不要多余说明。" +
+      "若输入行尾附有分段配色 JSON（原字幕多色），请在译文后加第 3 列分段 JSON：text 为中文对应片段、拼起来等于译文、color/outline 原样保留；无分段的行不要加第 3 列：\n\n" + linesIn
     );
   }
 
@@ -152,7 +204,7 @@
       `你是 VTuber 熟肉终审总监。视频原标题：${origTitle || ""}\n` +
       `术语表：\n${glossaryTxt}\n\n` +
       "输入每行格式为 id|日文|中文。请通读全片后只返回一个严格 JSON 对象，字段如下：\n" +
-      '1. "polish_fixes": 最多 15 条，对生硬/机翻腔、人称不统一、上下文不连贯、强行音译不明自称造词（如把 うみんぐ/Umingu 瞎译成「乌明咕」应改回 Umingu/うみんぐ）、或残留非台词杂字（如饰品英文/UI字）的行给出通顺中文，格式 {"id":数字,"zh":"润色后中文"}（没问题不要输出）。\n' +
+      '1. "polish_fixes": 最多 15 条，对生硬/机翻腔、人称不统一、上下文不连贯、强行音译不明自称造词（如把 うみんぐ/Umingu 瞎译成「乌明咕」应改回 Umingu/うみんぐ）、或残留非台词杂字（如饰品英文/UI字）的行给出通顺中文，格式 {"id":数字,"zh":"润色后中文"}（没问题不要输出）。输入行尾若附分段配色 JSON，润色该行时必须同步输出 "spans" 分段数组：text 为润色后中文的对应片段、拼起来等于 zh、color/outline 保持原配色按语义对应。\n' +
       '2. "warnings": 最多 8 条，最可疑、必须回看原图核对的处，格式 {"id":数字,"reason":"简短原因"}。\n' +
       '3. "literal_title": 按原标题直译的中文标题（格式：【熟】...）。\n' +
       '4. "anti_clickbait_titles": 3 个基于全片实际台词的防标题党中文标题。\n' +
@@ -311,6 +363,9 @@
         ev.ja = hit[0];
         ev.zh = hit[1];
         ev.font_style = hit[2] || "heavy";
+        if (hit.pri_color) ev.pri_color = hit.pri_color;
+        if (hit.out_color) ev.out_color = hit.out_color;
+        if (hit.spans) ev.spans = hit.spans; else delete ev.spans;
         matchedCount += 1;
       }
     }
@@ -497,7 +552,7 @@
       for (let i = 0; i < needTr.length; i += chunkSize) {
         if (ctrl) await ctrl.waitIfPaused();
         const chunk = needTr.slice(i, i + chunkSize);
-        const linesIn = chunk.map((e) => `${e.id}\t${e.ja}`).join("\n");
+        const linesIn = chunk.map((e) => `${e.id}\t${e.ja}` + (Array.isArray(e.spans) && e.spans.length >= 2 ? `\t${JSON.stringify(e.spans)}` : "")).join("\n");
         const prompt = buildTranslatePrompt(glossaryTxt, origTitle || "", linesIn);
         const text = await callChat(trSlot, [{ role: "user", content: prompt }], { ctrl }, null);
         for (const rawLine of String(text || "").split(/\r?\n/)) {
@@ -509,7 +564,14 @@
           else continue;
           if (parts.length >= 2 && /^\d+$/.test(String(parts[0]).trim().replace(/^#/, ""))) {
             const eid = parseInt(String(parts[0]).trim().replace(/^#/, ""), 10);
-            if (byId[eid]) byId[eid].zh = String(parts[1] || "").trim();
+            if (byId[eid]) {
+              byId[eid].zh = String(parts[1] || "").trim();
+              // Single colours (pri_color/out_color) are untouched; spans only
+              // survive when the model re-annotated them for the new zh.
+              const sp = parts.length >= 3 ? normalizeSpans(parts.slice(2).join("\t"), byId[eid].zh) : null;
+              if (sp) byId[eid].spans = sp;
+              else if (Array.isArray(byId[eid].spans) && !normalizeSpans(byId[eid].spans, byId[eid].zh)) delete byId[eid].spans;
+            }
           }
         }
         const doneN = Math.min(i + chunk.length, needTr.length);
@@ -526,7 +588,7 @@
     const scriptLines = out
       .filter((e) => e.zh || e.ja)
       .slice(0, 250)
-      .map((e) => `${e.id}|${e.ja || ""}|${e.zh || ""}`);
+      .map((e) => `${e.id}|${e.ja || ""}|${e.zh || ""}` + (Array.isArray(e.spans) && e.spans.length >= 2 ? `|${JSON.stringify(e.spans)}` : ""));
     const auditPrompt = buildAuditPrompt(glossaryTxt, origTitle || "", scriptLines.join("\n"));
 
     const baseDelivery = {
@@ -561,6 +623,9 @@
         const newZh = String(pf.zh || "").trim();
         if (byIdAll[eid] && newZh && newZh !== String(byIdAll[eid].zh || "").trim()) {
           byIdAll[eid].zh = newZh;
+          const sp = normalizeSpans(pf.spans, newZh);
+          if (sp) byIdAll[eid].spans = sp;
+          else if (Array.isArray(byIdAll[eid].spans) && !normalizeSpans(byIdAll[eid].spans, newZh)) delete byIdAll[eid].spans;
           polishedCnt += 1;
         }
       }
@@ -730,6 +795,9 @@
           old_zh: orig.zh || "",
           new_zh: newZh,
           font_style: fontStyle || orig.font_style || "heavy",
+          pri_color: hit.pri_color || orig.pri_color || "",
+          out_color: hit.out_color || orig.out_color || "",
+          spans: hit.spans || null,
           ocr_score: 1.0,
         });
       }
@@ -754,6 +822,9 @@
       if (ch.new_ja) ev.ja = ch.new_ja;
       if (ch.new_zh) ev.zh = ch.new_zh;
       if (ch.font_style) ev.font_style = ch.font_style;
+      if (ch.pri_color) ev.pri_color = ch.pri_color;
+      if (ch.out_color) ev.out_color = ch.out_color;
+      if (ch.spans) ev.spans = ch.spans;
       ev.warning = "";
       ev.ocr_score = 1.0;
       applied += 1;
@@ -861,6 +932,8 @@
     ASR_MAX_BYTES,
     formatGlossary,
     normalizeFontStyle,
+    normalizeHexColor,
+    normalizeSpans,
     parseVisionRowsEx,
     buildVisionOcrPrompt,
     buildVisionRecheckPrompt,

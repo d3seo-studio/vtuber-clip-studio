@@ -1408,7 +1408,7 @@
     $$(".time-link").forEach((el) => { el.onclick = () => { const v = $("#videoPlayer"); if (v) { v.currentTime = Number(el.dataset.t) + 0.05; updateLiveOverlay(); } }; });
     $$(".sub-t-start").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.start = Math.max(0, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-t-end").forEach((inp) => { inp.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.end = Math.max(it.start + 0.1, Number(inp.value || 0)); updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
-    $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
+    $$(".zh-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.zh = inp.value; if (Array.isArray(it.spans) && it.spans.map((sp) => sp.text).join("").replace(/\s+/g, "") !== inp.value.replace(/\s+/g, "")) delete it.spans; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".ja-input").forEach((inp) => { inp.oninput = () => { const it = state.currentSubs.find((x) => x.id === Number(inp.dataset.id)); if (it) { it.ja = inp.value; it.ja_edited = true; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     $$(".sub-style").forEach((sel) => { sel.onchange = () => { const it = state.currentSubs.find((x) => x.id === Number(sel.dataset.id)); if (it) { it.style = sel.value; updateLiveOverlay(); scheduleAutoSaveSubs(); } }; });
     updateSelBadge();
@@ -1424,7 +1424,18 @@
     }, delay || 800);
   }
 
-  // Live overlay preview mirrors ASS layout (92px stagger, auto pos, 3 font styles)
+  function currentSubCfg() {
+    const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+    const ocrMode = (state.currentMeta && state.currentMeta.ocr_mode) || ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
+    subCfg.ocr_mode = ocrMode;
+    if ($("#wbFontMode")) subCfg.font_mode = $("#wbFontMode").value;
+    if ($("#wbAutoFollow")) subCfg.auto_follow_pos = $("#wbAutoFollow").checked;
+    if (ocrMode !== "vision_api") { subCfg.font_mode = "heavy"; subCfg.auto_follow_pos = false; }
+    subCfg.auto_match_font = subCfg.font_mode === "match";
+    return subCfg;
+  }
+
+  // Live overlay preview mirrors ASS layout (92px stagger, auto-fit pos, colours)
   function updateLiveOverlay() {
     const v = $("#videoPlayer");
     const ov = $("#liveSubtitleOverlay");
@@ -1444,16 +1455,10 @@
       const rowEl = document.querySelector(`.sub-row[data-id="${s.id}"]`);
       if (rowEl) rowEl.classList.add("active-row");
     }
-    const subCfg = ensureAvailableFont(Object.assign({}, (state.config && state.config.subtitles) || {}));
+    const subCfg = ensureAvailableFont(currentSubCfg());
     subCfg.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || subCfg.mv1 || 165);
     subCfg.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || subCfg.mv2 || 315);
     subCfg.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || subCfg.font_scale || 1);
-    // Font switching only in pure vision AI mode; all other modes use the main font.
-    const ocrMode = ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
-    subCfg.ocr_mode = ocrMode;
-    subCfg.auto_follow_pos = false;
-    if ($("#wbAutoFont")) subCfg.auto_match_font = $("#wbAutoFont").checked;
-    if (ocrMode !== "vision_api") subCfg.auto_match_font = false;
     const stageH = ($("#videoStage") && $("#videoStage").clientHeight) || 360;
     const stageW = ($("#videoStage") && $("#videoStage").clientWidth) || 640;
     const scale = stageH / 1080;
@@ -1471,9 +1476,9 @@
       const st = String(active.style || "WHITE_1L").toUpperCase();
       const baseKey = Object.keys(state.palette).find((k) => st.startsWith(k + "_")) || "WHITE";
       const [basePri, baseOut, baseSz, baseOw] = state.palette[baseKey] || ["#FFFFFF", "#141414", 72, 7];
-      const pri = active.custom_pri || basePri;
-      const outC = active.custom_out || baseOut;
-      const sz = Number(active.custom_size) || baseSz;
+      const pri = active.custom_pri || active.pri_color || basePri;
+      const outC = active.custom_out || active.out_color || (active.pri_color && A.defaultOutlineFor ? A.defaultOutlineFor(pri) : baseOut);
+      const sz = Number(lo.fontSize) || Number(active.custom_size) || baseSz;
       let fontFam = lo.font || active.custom_font || "";
       if (!fontFam) fontFam = subCfg.font_name || "Noto Sans SC Black";
       if (!firstPosMode) firstPosMode = lo.posMode || "";
@@ -1489,7 +1494,19 @@
       lineEl.dataset.cx = String(lo.cx);
       lineEl.dataset.py = String(lo.py);
       lineEl.dataset.posAn = String(lo.an);
-      lineEl.textContent = String(active.zh || "").replace(/\\N/g, "\n");
+      if (lo.spans && lo.spans.length >= 2) {
+        lineEl.textContent = "";
+        for (const sp of lo.spans) {
+          const spanEl = document.createElement("span");
+          spanEl.textContent = String(sp.text || "").replace(/\\N/g, "\n");
+          spanEl.style.color = sp.color;
+          spanEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scaleX * 2.2))}px ${sp.outline}`;
+          spanEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
+          lineEl.appendChild(spanEl);
+        }
+      } else {
+        lineEl.textContent = String(active.zh || "").replace(/\\N/g, "\n");
+      }
       if (lo.posMode) {
         lineEl.style.left = `${Math.round(lo.cx * scaleX)}px`;
         lineEl.style.right = "auto";
@@ -1515,12 +1532,13 @@
         lineEl.style.bottom = `${bottomPx(lo.py)}px`;
       }
       lineEl.style.fontFamily = `"${fontFam}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+      lineEl.style.fontWeight = "900";
       lineEl.style.fontSize = `${Math.max(12, Math.round(sz * subCfg.font_scale * scaleX))}px`;
       lineEl.style.color = pri;
       lineEl.style.background = bgOn ? "rgba(0,0,0,0.55)" : "transparent";
       lineEl.style.padding = bgOn ? "2px 10px" : "0";
       lineEl.style.borderRadius = "6px";
-      lineEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((baseOw || 7) * scaleX * 2.2))}px ${outC}`;
+      lineEl.style.webkitTextStroke = `${Math.max(1.5, Math.round((lo.outlineWidth || baseOw || 7) * scaleX * 2.2))}px ${outC}`;
       lineEl.style.textShadow = "0 2px 5px rgba(0,0,0,0.85)";
     }
     Array.from(ov.querySelectorAll(".sub-overlay-line")).forEach((el) => {
@@ -1796,17 +1814,19 @@
         subCfg.font_name = "Microsoft YaHei";
         if (!window.__vcsFontWarned) { window.__vcsFontWarned = true; showLog("⚠️ 字体未安装，已自动改用微软雅黑", `${name} 未检测到，预览与压制统一改用 Microsoft YaHei`); }
       }
+      // Match mode never falls into thin YouYuan/SimSun; unavailable = heavy fallback.
+      if (/^(YouYuan|KaiTi)$/i.test(String(subCfg.font_round || ""))) subCfg.font_round = "Microsoft YaHei Bold";
+      if (/^SimSun$/i.test(String(subCfg.font_serif || ""))) subCfg.font_serif = subCfg.font_name;
+      if (document.fonts && subCfg.font_round && !document.fonts.check(`700 20px "${subCfg.font_round}"`)) subCfg.font_round = "Microsoft YaHei Bold";
+      if (document.fonts && subCfg.font_serif && !document.fonts.check(`700 20px "${subCfg.font_serif}"`)) subCfg.font_serif = subCfg.font_name;
+      if (!subCfg.font_heavy || (document.fonts && !document.fonts.check(`700 20px "${subCfg.font_heavy}"`))) subCfg.font_heavy = subCfg.font_name;
     } catch (_) {}
     return subCfg;
   }
 
   function exportAss() {
     if (!state.currentSubs.length) { alertModal("暂无可导出的字幕，请先提取/翻译或手动添加字幕"); return; }
-    const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
-    const ocrMode = (state.currentMeta && state.currentMeta.ocr_mode) || ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
-    subCfg.ocr_mode = ocrMode;
-    subCfg.auto_follow_pos = false;
-    if (ocrMode !== "vision_api") subCfg.auto_match_font = false;
+    const subCfg = currentSubCfg();
     const title = (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio";
     const vid = $("#videoPlayer");
     if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
@@ -2644,17 +2664,17 @@
 
     // Workbench: mode switcher
     const syncAutoFontAvailability = () => {
-      const el = $("#wbAutoFont");
-      if (!el) return;
       const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
       const isVision = mode === "vision_api";
-      el.disabled = !isVision;
-      const chip = el.closest(".chip");
-      if (chip) {
-        chip.style.opacity = isVision ? "1" : "0.45";
-        chip.title = isVision ? "" : "非纯 AI 模式统一主字体，多人场景请用配色区分";
+      for (const el of [$("#wbFontMode"), $("#wbAutoFollow")]) {
+        if (!el) continue;
+        el.disabled = !isVision;
+        const wrap = el.closest(".chip") || el.closest(".tuner-item");
+        if (wrap) {
+          wrap.style.opacity = isVision ? "1" : "0.45";
+          wrap.title = isVision ? "" : "非纯视觉 AI 模式统一粗黑体、固定底部";
+        }
       }
-      el.title = isVision ? "" : "非纯 AI 模式统一主字体，多人场景请用配色区分";
     };
     const syncModeUi = () => {
       const mode = $("#ocrModeSelect") ? $("#ocrModeSelect").value : "vision_api";
@@ -2685,7 +2705,8 @@
     if ($("#wbMv1")) $("#wbMv1").value = subCfg.mv1 === undefined ? 165 : subCfg.mv1;
     if ($("#wbMv2")) $("#wbMv2").value = subCfg.mv2 === undefined ? 315 : subCfg.mv2;
     if ($("#wbFontScale") && subCfg.font_scale) $("#wbFontScale").value = String(subCfg.font_scale);
-    if ($("#wbAutoFont")) $("#wbAutoFont").checked = subCfg.auto_match_font !== false;
+    if ($("#wbFontMode")) $("#wbFontMode").value = subCfg.font_mode === "match" ? "match" : "heavy";
+    if ($("#wbAutoFollow")) $("#wbAutoFollow").checked = subCfg.auto_follow_pos !== false;
     const onTunerChange = () => {
       state.config.subtitles.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || 165);
       state.config.subtitles.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || 315);
@@ -2699,12 +2720,14 @@
     if ($("#wbSubBg")) $("#wbSubBg").onchange = updateLiveOverlay;
     const onAutoToggle = () => {
       state.config.subtitles = state.config.subtitles || {};
-      state.config.subtitles.auto_follow_pos = false;
-      state.config.subtitles.auto_match_font = Boolean($("#wbAutoFont") && $("#wbAutoFont").checked);
+      state.config.subtitles.font_mode = ($("#wbFontMode") && $("#wbFontMode").value) || "heavy";
+      state.config.subtitles.auto_match_font = state.config.subtitles.font_mode === "match";
+      state.config.subtitles.auto_follow_pos = Boolean($("#wbAutoFollow") && $("#wbAutoFollow").checked);
       updateLiveOverlay();
       scheduleAutoSaveConfig("💾 字幕字体设置已自动保存");
     };
-    if ($("#wbAutoFont")) $("#wbAutoFont").onchange = onAutoToggle;
+    if ($("#wbFontMode")) $("#wbFontMode").onchange = onAutoToggle;
+    if ($("#wbAutoFollow")) $("#wbAutoFollow").onchange = onAutoToggle;
 
     // Workbench: drag-to-position & double-click reset
     const ovEl = $("#liveSubtitleOverlay");
@@ -2734,7 +2757,7 @@
           delete active.custom_pos;
           updateLiveOverlay();
           scheduleAutoSaveSubs();
-          showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复默认底部`);
+          showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复自动贴合/默认位置`);
           return;
         }
         lastDownTs = nowTs; lastDownId = active.id;
@@ -2756,7 +2779,9 @@
         let startCx = 960, startCy = 800;
         if (freeDrag) {
           if (hasCustomPos) { startCx = Number(active.custom_pos[0]); startCy = Number(active.custom_pos[1]); }
-          else {
+          else if (hit.el && hit.el.dataset.cx && hit.el.dataset.py) {
+            startCx = Number(hit.el.dataset.cx); startCy = Number(hit.el.dataset.py);
+          } else {
             startCx = 960; startCy = 1080 - effMv;
           }
         }
@@ -2796,7 +2821,7 @@
         delete active.custom_pos;
         updateLiveOverlay();
         scheduleAutoSaveSubs();
-        showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复默认底部`);
+        showLog("📍 已重置当前行位置", `第 ${active.id} 行已恢复自动贴合/默认位置`);
       });
     }
 
@@ -3015,7 +3040,7 @@
         if ($("#compressVideoName")) $("#compressVideoName").textContent = "✅ 已自动带入工作台原视频：" + compressVideoFile.name;
       }
       if (state.currentSubs && state.currentSubs.length && !compressAssFile) {
-        const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
+        const subCfg = currentSubCfg();
         const vid = $("#videoPlayer");
         if (vid && vid.videoWidth) { subCfg.play_res_x = vid.videoWidth; subCfg.play_res_y = vid.videoHeight; }
         const content = A.buildAssContent(state.currentSubs, ensureAvailableFont(subCfg), (state.currentMeta && state.currentMeta.title) || "VTuber Clip Studio");

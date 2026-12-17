@@ -461,11 +461,14 @@
       try { filename = decodeURIComponent(rawHeader); } catch (_) { filename = rawHeader; }
     }
     const mime = blob.type || res.headers.get("Content-Type") || "video/mp4";
+    let fileObj;
     if (typeof File !== "undefined") {
-      return new File([blob], filename, { type: mime });
+      fileObj = new File([blob], filename, { type: mime });
+    } else {
+      blob.name = filename;
+      fileObj = blob;
     }
-    blob.name = filename;
-    return blob;
+    return { file: fileObj, filename, size: fileObj.size || blob.size || 0, type: mime };
   }
 
   const Proxy = {

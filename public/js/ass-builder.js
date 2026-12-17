@@ -396,12 +396,32 @@
   const BANNED_ROUND = /^(youyuan|kaiti|simkai)$/i;
   const BANNED_SERIF = /^(simsun|nsimsun|fangsong)$/i;
 
+  function resolveBaseFontSize(basePal, subCfg) {
+    const palSz = Number((basePal && basePal[2]) || 72);
+    const customBase = Number(subCfg && subCfg.font_size);
+    if (isFinite(customBase) && customBase >= 12 && customBase <= 240) {
+      if (palSz >= 80) return Math.max(12, Math.round(customBase * (palSz / 72)));
+      return Math.max(12, Math.round(customBase));
+    }
+    return palSz;
+  }
+
+  function resolveAutoSmallFontSize(basePal, subCfg) {
+    const effBase = resolveBaseFontSize(basePal, subCfg);
+    const customBase = Number(subCfg && subCfg.font_size);
+    const raw = Math.round(effBase * 0.78);
+    if (isFinite(customBase) && customBase >= 12 && customBase <= 240) {
+      return Math.max(12, Math.min(200, raw));
+    }
+    return Math.max(44, Math.min(62, raw));
+  }
+
   function resolveItemFont(item, subCfg) {
     const it = item || {};
     const cfg = applyModeGate(subCfg || {});
     if (it.custom_font) return String(it.custom_font);
     if (cfg.font_mode !== "match") return "";
-    const heavy = String(cfg.font_heavy || cfg.font_name || "Noto Sans SC Black");
+    const heavy = String(cfg.font_name || cfg.font_heavy || "Noto Sans SC Black");
     const fs = String(it.font_style || "").trim().toLowerCase();
     if (fs === "round") {
       const f = String(cfg.font_round || "");
@@ -451,7 +471,8 @@
     const paletteKeys = Object.keys(pal);
     for (const name of paletteKeys) {
       const [pri, outC, sz, ow] = pal[name];
-      const scaledSz = Math.max(12, Math.round(Number(sz) * fontScale));
+      const effSz = resolveBaseFontSize(pal[name], cfg);
+      const scaledSz = Math.max(12, Math.round(effSz * fontScale));
       for (const [suffix, mv] of [["1L", mv1], ["2L", mv2], ["BIG", mvBig]]) {
         lines.push(
           `Style: ${name}_${suffix},${fontName},${scaledSz},${rgbHexToAss(pri)},&H000000FF,` +
@@ -492,7 +513,7 @@
         overrides.push(`\\fs${Math.trunc(Number(item.custom_size))}`);
       } else if (pos.auto) {
         // Auto-fit rows sit above the original: one size smaller, thinner outline.
-        const smallSz = Math.max(44, Math.min(62, Math.round(Number(basePal[2] || 72) * 0.78)));
+        const smallSz = resolveAutoSmallFontSize(basePal, cfg);
         overrides.push(`\\fs${Math.max(12, Math.round(smallSz * fontScale))}`);
         const bord = Math.max(2, Math.round(Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) * resScale));
         overrides.push(`\\bord${bord}`);
@@ -633,7 +654,7 @@
       out.push({
         sub: active, cx, py: cy, an, posMode, font: resolveItemFont(active, cfg),
         fontSize: active.custom_size ? Number(active.custom_size)
-          : autoFit ? Math.max(44, Math.min(62, Math.round(Number(basePal[2] || 72) * 0.78))) : Number(basePal[2] || 72),
+          : autoFit ? resolveAutoSmallFontSize(basePal, cfg) : resolveBaseFontSize(basePal, cfg),
         outlineWidth: autoFit ? Math.max(5, Math.min(6, Number(basePal[3] || 7) * 0.78)) : Number(basePal[3] || 7),
         spans: normalizeSpans(active),
       });
@@ -654,6 +675,8 @@
     computeAutoPos,
     isVisionMode,
     applyModeGate,
+    resolveBaseFontSize,
+    resolveAutoSmallFontSize,
     resolveItemFont,
     buildAssContent,
     buildSrtContent,

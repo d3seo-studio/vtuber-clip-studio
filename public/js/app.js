@@ -629,10 +629,13 @@
       if (st.status === "done") {
         setDlModalProgress(96, "下载完成，正在自动导入工作台...", st.file ? `已保存到：${st.file}` : "正在载入视频到工作台...");
         try {
-          const fetched = await P.downloadHelperFetchFile(jobId);
+          const fallbackDlName = st.filename || (st.file ? String(st.file).split(/[\\/]/).pop() : "");
+          const fetched = await P.downloadHelperFetchFile(jobId, fallbackDlName);
           if (runId !== dlModalRunId) return;
-          setDlModalProgress(99, "正在校验视频时长并创建项目...", fetched.filename);
-          const imported = await importLocalVideoFile(fetched.file, {
+          const videoFile = (fetched && fetched.file) ? fetched.file : fetched;
+          const videoName = (fetched && fetched.filename) || (videoFile && videoFile.name) || fallbackDlName || "video.mp4";
+          setDlModalProgress(99, "正在校验视频时长并创建项目...", videoName);
+          const imported = await importLocalVideoFile(videoFile, {
             title: cand.title,
             source_url: cand.url,
             channel: cand.channel,
@@ -1429,6 +1432,19 @@
     const subCfg = Object.assign({}, (state.config && state.config.subtitles) || {});
     const ocrMode = (state.currentMeta && state.currentMeta.ocr_mode) || ($("#ocrModeSelect") && $("#ocrModeSelect").value) || "vision_api";
     subCfg.ocr_mode = ocrMode;
+    if ($("#wbFontName")) {
+      const wbFont = $("#wbFontName").value.trim();
+      if (wbFont) subCfg.font_name = wbFont;
+    }
+    if ($("#wbFontSize")) {
+      const wbSizeRaw = $("#wbFontSize").value.trim();
+      const wbSizeNum = Number(wbSizeRaw);
+      if (wbSizeRaw !== "" && isFinite(wbSizeNum) && wbSizeNum >= 12 && wbSizeNum <= 240) {
+        subCfg.font_size = Math.round(wbSizeNum);
+      } else {
+        delete subCfg.font_size;
+      }
+    }
     if ($("#wbFontMode")) subCfg.font_mode = $("#wbFontMode").value;
     if ($("#wbAutoFollow")) subCfg.auto_follow_pos = $("#wbAutoFollow").checked;
     if (ocrMode !== "vision_api") { subCfg.font_mode = "heavy"; subCfg.auto_follow_pos = false; }
@@ -1837,19 +1853,139 @@
   }
 
 
+  const FALLBACK_LOCAL_FONTS = [
+    "Noto Sans SC Black",
+    "Noto Sans SC",
+    "Source Han Sans CN Heavy",
+    "Source Han Sans CN Bold",
+    "Source Han Sans CN",
+    "Microsoft YaHei Bold",
+    "Microsoft YaHei",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "SimHei",
+    "Sarasa Gothic SC",
+    "HarmonyOS Sans SC",
+    "MiSans",
+    "Alibaba PuHuiTi 2.0",
+    "OPPO Sans",
+    "STHeiti",
+    "KaiTi",
+  ];
+
+  function populateFontLists(fontNames) {
+    const merged = [];
+    const seen = new Set();
+    const pushName = (n) => {
+      const v = String(n || "").trim();
+      if (!v) return;
+      const key = v.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(v);
+    };
+    const currentCfgFont = state.config && state.config.subtitles && state.config.subtitles.font_name;
+    if (currentCfgFont) pushName(currentCfgFont);
+    for (const f of (C.CURATED_BILI_FONTS || [])) pushName(f);
+    for (const f of (fontNames || [])) pushName(f);
+    for (const f of FALLBACK_LOCAL_FONTS) pushName(f);
+
+    const dl = $("#systemFontsList");
+    if (dl) {
+      dl.innerHTML = merged.map((f) => `<option value="${escapeAttr(f)}"></option>`).join("");
+    }
+    const sel = $("#selFontFamily");
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">默认字体</option>` + merged.map((f) => `<option value="${escapeAttr(f)}">${escapeHtml(f)}</option>`).join("");
+      if (prev && merged.includes(prev)) sel.value = prev;
+    }
+    return merged;
+  }
+
+  async function loadLocalSystemFonts(openCustomInRules) {
+    const statusEl = $("#localFontsStatus");
+    const setStatus = (txt) => { if (statusEl) statusEl.textContent = txt; };
+    if (typeof window.queryLocalFonts !== "function") {
+      populateFontLists(FALLBACK_LOCAL_FONTS);
+      const msg = "当前浏览器不支持自动读取本地字体，已填充常用字体列表；也可直接在输入框手动输入已安装字体名";
+      setStatus(msg);
+      showToast("ℹ️ 已载入常用字体列表", msg, { duration: 4200 });
+      return;
+    }
+    setStatus("⏳ 正在读取本机字体...");
+    try {
+      const raw = await window.queryLocalFonts();
+      const families = [];
+      const seen = new Set();
+      for (const f of (raw || [])) {
+        const fam = String((f && f.family) || "").trim();
+        if (!fam) continue;
+        const k = fam.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        families.push(fam);
+      }
+      if (!families.length) {
+        populateFontLists(FALLBACK_LOCAL_FONTS);
+        const msg = "未读取到本机字体（可能未授权），已填充常用字体列表；也可直接手动输入字体名";
+        setStatus(msg);
+        showToast("ℹ️ 未读取到本机字体", msg, { duration: 4200 });
+        return;
+      }
+      const isCjkLike = (s) => /[\u4e00-\u9fff]|Noto|Source Han|PingFang|YaHei|Hei|Song|Kai|Fang|Sans SC|Sarasa|HarmonyOS|MiSans|PuHuiTi|OPPO|Hiragino/i.test(s);
+      families.sort((a, b) => {
+        const ac = isCjkLike(a) ? 0 : 1;
+        const bc = isCjkLike(b) ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        return a.localeCompare(b, "zh-CN");
+      });
+      populateFontLists(families);
+      if (openCustomInRules && $("#cfgFontPreset")) {
+        $("#cfgFontPreset").value = "__custom__";
+        if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = "block";
+      }
+      const msg = `✅ 已读取 ${families.length} 个本机字体（可在下拉列表选择或直接输入）`;
+      setStatus(msg);
+      showToast("✅ 已读取本机字体", `共载入 ${families.length} 个字体，工作台与配置页均已更新`, { duration: 3200 });
+    } catch (e) {
+      populateFontLists(FALLBACK_LOCAL_FONTS);
+      const msg = "读取本地字体权限被拒绝或失败，已填充常用字体列表；你也可以直接手动输入本机已安装字体名";
+      setStatus(msg);
+      showToast("⚠️ 无法读取本机字体", msg, { duration: 4200 });
+    }
+  }
+
+  function syncFontNameUi(fontName) {
+    const val = String(fontName || "").trim() || "Noto Sans SC Black";
+    state.config = state.config || {};
+    state.config.subtitles = state.config.subtitles || {};
+    state.config.subtitles.font_name = val;
+    if ($("#wbFontName") && $("#wbFontName").value.trim() !== val) $("#wbFontName").value = val;
+    const curated = (C.CURATED_BILI_FONTS || []).includes(val);
+    if ($("#cfgFontPreset")) $("#cfgFontPreset").value = curated ? val : "__custom__";
+    if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = curated ? "none" : "block";
+    if ($("#cfgFontName") && $("#cfgFontName").value.trim() !== val) $("#cfgFontName").value = val;
+  }
+
   function ensureAvailableFont(subCfg) {
     try {
-      const name = subCfg.font_name || "Noto Sans SC Black";
-      if (document.fonts && !document.fonts.check(`700 20px "${name}"`)) {
-        subCfg.font_name = "Microsoft YaHei";
-        if (!window.__vcsFontWarned) { window.__vcsFontWarned = true; showLog("⚠️ 字体未安装，已自动改用微软雅黑", `${name} 未检测到，预览与压制统一改用 Microsoft YaHei`); }
+      const name = String(subCfg.font_name || "").trim() || "Noto Sans SC Black";
+      subCfg.font_name = name;
+      // Never overwrite user's explicitly chosen font_name; warn once if browser cannot verify it.
+      if (document.fonts && typeof document.fonts.check === "function" && !document.fonts.check(`700 20px "${name}"`)) {
+        window.__vcsWarnedFonts = window.__vcsWarnedFonts || new Set();
+        if (!window.__vcsWarnedFonts.has(name)) {
+          window.__vcsWarnedFonts.add(name);
+          showLog("⚠️ 浏览器未检测到该字体（已保留你的设置）", `「${name}」暂未在当前页面检测到；预览可能暂用系统默认字体显示，ASS 导出仍将按「${name}」写入`);
+        }
       }
-      // Match mode never falls into thin YouYuan/SimSun; unavailable = heavy fallback.
+      // Match mode never falls into thin YouYuan/SimSun; unavailable = user's chosen heavy font.
       if (/^(YouYuan|KaiTi)$/i.test(String(subCfg.font_round || ""))) subCfg.font_round = "Microsoft YaHei Bold";
-      if (/^SimSun$/i.test(String(subCfg.font_serif || ""))) subCfg.font_serif = subCfg.font_name;
+      if (/^SimSun$/i.test(String(subCfg.font_serif || ""))) subCfg.font_serif = name;
       if (document.fonts && subCfg.font_round && !document.fonts.check(`700 20px "${subCfg.font_round}"`)) subCfg.font_round = "Microsoft YaHei Bold";
-      if (document.fonts && subCfg.font_serif && !document.fonts.check(`700 20px "${subCfg.font_serif}"`)) subCfg.font_serif = subCfg.font_name;
-      if (!subCfg.font_heavy || (document.fonts && !document.fonts.check(`700 20px "${subCfg.font_heavy}"`))) subCfg.font_heavy = subCfg.font_name;
+      if (document.fonts && subCfg.font_serif && !document.fonts.check(`700 20px "${subCfg.font_serif}"`)) subCfg.font_serif = name;
+      subCfg.font_heavy = name;
     } catch (_) {}
     return subCfg;
   }
@@ -2019,6 +2155,7 @@
     if ($("#cfgFontPreset")) $("#cfgFontPreset").value = curated ? fontVal : "__custom__";
     if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = curated ? "none" : "block";
     if ($("#cfgFontName")) $("#cfgFontName").value = fontVal;
+    if ($("#wbFontName")) $("#wbFontName").value = fontVal;
     if ($("#cfgMv1")) $("#cfgMv1").value = s.mv1 === undefined ? 165 : s.mv1;
     if ($("#cfgMv2")) $("#cfgMv2").value = s.mv2 === undefined ? 315 : s.mv2;
     if ($("#cfgMvBig")) $("#cfgMvBig").value = s.mv_big === undefined ? 230 : s.mv_big;
@@ -2543,8 +2680,10 @@
     state.config.subtitles.mv_big = Number(($("#cfgMvBig") && $("#cfgMvBig").value) || 230);
     state.config.delivery.bio_template = ($("#cfgBioTpl") && $("#cfgBioTpl").value) || "";
     state.config.glossary = (state.config.glossary || []).filter((g) => String(g.ja || "").trim() || String(g.zh || "").trim());
+    if ($("#wbFontName")) $("#wbFontName").value = state.config.subtitles.font_name;
     if ($("#wbMv1")) $("#wbMv1").value = state.config.subtitles.mv1;
     if ($("#wbMv2")) $("#wbMv2").value = state.config.subtitles.mv2;
+    updateLiveOverlay();
   }
 
   // ---------------------------------------------------------------------------
@@ -2730,23 +2869,52 @@
     if ($("#ocrModeSelect") && ["vision_api", "audio_asr", "scan_only"].includes(savedMode)) $("#ocrModeSelect").value = savedMode;
     syncModeUi();
 
+    // Populate common fallback font lists immediately (before user clicks load local fonts)
+    populateFontLists(FALLBACK_LOCAL_FONTS);
+
     // Workbench: tuner
     const subCfg = state.config.subtitles || {};
     if ($("#wbMv1")) $("#wbMv1").value = subCfg.mv1 === undefined ? 165 : subCfg.mv1;
     if ($("#wbMv2")) $("#wbMv2").value = subCfg.mv2 === undefined ? 315 : subCfg.mv2;
+    if ($("#wbFontSize") && Number(subCfg.font_size) >= 12) $("#wbFontSize").value = String(Math.round(Number(subCfg.font_size)));
     if ($("#wbFontScale") && subCfg.font_scale) $("#wbFontScale").value = String(subCfg.font_scale);
+    if ($("#wbFontName")) $("#wbFontName").value = subCfg.font_name || "Noto Sans SC Black";
     if ($("#wbFontMode")) $("#wbFontMode").value = subCfg.font_mode === "match" ? "match" : "heavy";
     if ($("#wbAutoFollow")) $("#wbAutoFollow").checked = subCfg.auto_follow_pos !== false;
     const onTunerChange = () => {
+      state.config.subtitles = state.config.subtitles || {};
       state.config.subtitles.mv1 = Number(($("#wbMv1") && $("#wbMv1").value) || 165);
       state.config.subtitles.mv2 = Number(($("#wbMv2") && $("#wbMv2").value) || 315);
       state.config.subtitles.font_scale = Number(($("#wbFontScale") && $("#wbFontScale").value) || 1);
+      if ($("#wbFontSize")) {
+        const rawSz = $("#wbFontSize").value.trim();
+        const parsedSz = Number(rawSz);
+        if (rawSz !== "" && isFinite(parsedSz) && parsedSz >= 12 && parsedSz <= 240) {
+          state.config.subtitles.font_size = Math.round(parsedSz);
+        } else if (rawSz === "") {
+          delete state.config.subtitles.font_size;
+        }
+      }
       updateLiveOverlay();
       scheduleAutoSaveConfig("💾 字幕样式/高度已自动保存");
     };
+    const onWbFontNameChange = () => {
+      const v = ($("#wbFontName") && $("#wbFontName").value.trim()) || "";
+      if (!v) return;
+      syncFontNameUi(v);
+      updateLiveOverlay();
+      scheduleAutoSaveConfig("💾 字幕字体已自动保存");
+    };
     if ($("#wbMv1")) $("#wbMv1").oninput = onTunerChange;
     if ($("#wbMv2")) $("#wbMv2").oninput = onTunerChange;
+    if ($("#wbFontSize")) $("#wbFontSize").oninput = onTunerChange;
     if ($("#wbFontScale")) $("#wbFontScale").onchange = onTunerChange;
+    if ($("#wbFontName")) {
+      $("#wbFontName").oninput = onWbFontNameChange;
+      $("#wbFontName").onchange = onWbFontNameChange;
+    }
+    if ($("#btnLoadLocalFontsWb")) $("#btnLoadLocalFontsWb").onclick = () => loadLocalSystemFonts(false);
+    if ($("#btnLoadLocalFontsCfg")) $("#btnLoadLocalFontsCfg").onclick = () => loadLocalSystemFonts(true);
     if ($("#wbSubBg")) $("#wbSubBg").onchange = updateLiveOverlay;
     const onAutoToggle = () => {
       state.config.subtitles = state.config.subtitles || {};
@@ -3314,8 +3482,25 @@
       const v = $("#cfgFontPreset").value;
       const isCustom = v === "__custom__";
       if ($("#cfgFontCustomWrap")) $("#cfgFontCustomWrap").style.display = isCustom ? "block" : "none";
-      if (!isCustom && $("#cfgFontName")) $("#cfgFontName").value = v;
+      if (!isCustom) {
+        if ($("#cfgFontName")) $("#cfgFontName").value = v;
+        syncFontNameUi(v);
+        updateLiveOverlay();
+      }
     };
+    if ($("#cfgFontName")) {
+      const onCfgFontInput = () => {
+        const v = $("#cfgFontName").value.trim();
+        if (!v) return;
+        state.config.subtitles = state.config.subtitles || {};
+        state.config.subtitles.font_name = v;
+        if ($("#wbFontName")) $("#wbFontName").value = v;
+        updateLiveOverlay();
+        scheduleAutoSaveConfig("💾 字幕字体已自动保存");
+      };
+      $("#cfgFontName").oninput = onCfgFontInput;
+      $("#cfgFontName").onchange = onCfgFontInput;
+    }
     if ($("#cfgMaxDur")) $("#cfgMaxDur").oninput = () => {
       const el = $("#cfgMaxDur");
       let v = Number(el.value || MAX_DURATION_SEC);

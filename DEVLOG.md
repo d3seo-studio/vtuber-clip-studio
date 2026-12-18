@@ -26,6 +26,9 @@
 
 ## 更新记录
 
+### 网页版雷达时间筛选+管理话题路由修复（2026-12-18，缓存 20261218f，不改版本号）
+- 修复切片雷达时间筛选功能与管理话题路由（public/js/app.js、worker/proxy-core.js、local_dev_server.py）。来源：Gemini patch。
+
 ### v0.1.8 双包更新（2026-12-18，缓存 20261218e）
 
 # VTuber Clip Studio 更新日志（v0.1.8 完整合集）

@@ -176,6 +176,52 @@
     try { localStorage.setItem("vcs_last_page", name); } catch (_) {}
   }
 
+  function openManageTopics() {
+    switchPage("rules");
+    setTimeout(() => {
+      const el = $("#specialRulesList");
+      const card = el ? (el.closest(".surface-card") || el) : null;
+      if (card && typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        const prev = card.style.boxShadow;
+        card.style.boxShadow = "0 0 0 2px var(--gold, #f59e0b)";
+        setTimeout(() => { card.style.boxShadow = prev || ""; }, 1600);
+      }
+    }, 60);
+  }
+
+  function parsePublishedAgeHours(published, nowMs) {
+    const raw = String(published || "").trim();
+    if (!raw) return null;
+    if (/たった今|just\s*now|刚刚|剛剛/i.test(raw)) return 0;
+    let m;
+    if ((m = raw.match(/(\d+)\s*(?:秒前|seconds?\s*ago|secs?\s*ago)/i))) return Number(m[1]) / 3600;
+    if ((m = raw.match(/(\d+)\s*(?:分前|分钟前|分鐘前|minutes?\s*ago|mins?\s*ago)/i))) return Number(m[1]) / 60;
+    if ((m = raw.match(/(\d+)\s*(?:時間前|小时前|小時前|hours?\s*ago|hrs?\s*ago)/i))) return Number(m[1]);
+    if ((m = raw.match(/(\d+)\s*(?:日前|天前|days?\s*ago)/i))) return Number(m[1]) * 24;
+    if ((m = raw.match(/(\d+)\s*(?:週間前|周前|週前|weeks?\s*ago)/i))) return Number(m[1]) * 24 * 7;
+    if ((m = raw.match(/(\d+)\s*(?:か月前|ヶ月前|カ月前|個月前|个月前|months?\s*ago)/i))) return Number(m[1]) * 24 * 30;
+    if ((m = raw.match(/(\d+)\s*(?:年前|years?\s*ago)/i))) return Number(m[1]) * 24 * 365;
+    const now = nowMs === undefined ? Date.now() : nowMs;
+    if ((m = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) {
+      const dt = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      if (isFinite(dt)) return Math.max(0, (now - dt) / 3600000);
+    }
+    if ((m = raw.match(/^(\d{4})(\d{2})(\d{2})$/))) {
+      const dt = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      if (isFinite(dt)) return Math.max(0, (now - dt) / 3600000);
+    }
+    return null;
+  }
+
+  function isWithinWindowDays(c, windowDays, nowMs) {
+    const d = Number(windowDays || 0);
+    if (!isFinite(d) || d <= 0) return true;
+    const ageH = parsePublishedAgeHours((c && (c.published || c.upload_date)) || "", nowMs);
+    if (ageH === null) return true;
+    return ageH <= d * 24;
+  }
+
   // ---------------------------------------------------------------------------
   // Config persistence
   // ---------------------------------------------------------------------------
@@ -370,7 +416,7 @@
             <div class="rg-ava">🔥</div>
             <div class="rg-title">自定义关注话题目标（${enabledTopics.map((x) => escapeHtml(x.name)).join(" / ") || "热点专区"}）</div>
             <span class="rg-count">${gtas.length} 条高热</span>
-            <button class="btn-mini" style="margin-left:auto" onclick="switchPage('rules')">⚙️ 管理话题</button>
+            <button class="btn-mini btn-manage-topics" type="button" style="margin-left:auto">⚙️ 管理话题</button>
           </div>
           ${gtas.length ? `<div class="card-grid">${gtas.map(renderClipCardHtml).join("")}</div>` : `<div class="muted small">暂未抓取到该话题候选（点右上角「🔄 刷新今日推荐」即可更新）</div>`}
         </div>`;
@@ -390,6 +436,9 @@
 
     $$(".btn-pick").forEach((btn) => {
       btn.onclick = () => openCandidateInWorkbench(btn.dataset);
+    });
+    $$(".btn-manage-topics").forEach((btn) => {
+      btn.onclick = () => openManageTopics();
     });
   }
 
@@ -821,12 +870,13 @@
       return;
     }
     const maxDur = Math.min(MAX_DURATION_SEC, Number(radarCfg.max_duration_sec || MAX_DURATION_SEC));
+    const windowDays = Math.max(1, Number(radarCfg.window_days || 7));
     const includeShorts = radarCfg.include_shorts !== false;
     const perTargetMax = Math.max(1, Number(radarCfg.per_target_max || 6));
     const maxTotal = Math.max(60, targets.length * perTargetMax);
     const gtaList = [];
     const cookie = S.getBiliCookie ? S.getBiliCookie() : "";
-    showLog("📡 正在刷新今日推荐", `正在检索全部 ${targets.length} 位追踪目标的 YouTube 切片（仅 ≤ 11 分钟）...`);
+    showLog("📡 正在刷新今日推荐", `正在检索全部 ${targets.length} 位追踪目标最近 ${windowDays} 天的 YouTube 切片（仅 ≤ 11 分钟）...`);
     // 1) Scan ALL targets with a bounded concurrency pool (3 in flight)
     let doneCount = 0;
     const perTargetResults = await mapPool(targets, 3, async (t) => {
@@ -834,6 +884,7 @@
         const data = await P.ytRadar({
           query: t.query || t.cn,
           max_duration_sec: maxDur,
+          window_days: windowDays,
           include_shorts: includeShorts,
           limit: 12,
         });
@@ -857,6 +908,7 @@
         if (!c || !c.id) continue;
         const d = Number(c.duration_sec);
         if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+        if (!isWithinWindowDays(c, windowDays)) continue;
         if (t.require_jp_kana !== false && c.title && !/[\u3040-\u309F\u30A0-\u30FF]/.test(c.title)) continue;
         if (isExcludedByChannel(c, radarCfg)) { excludedSkipped.push(c); continue; }
         const row = Object.assign({}, c, {
@@ -881,7 +933,7 @@
     }
     const topicResults = await mapPool(topicJobs, 3, async (job) => {
       try {
-        const data = await P.ytRadar({ query: job.q, max_duration_sec: maxDur, include_shorts: includeShorts, limit: 6 });
+        const data = await P.ytRadar({ query: job.q, max_duration_sec: maxDur, window_days: windowDays, include_shorts: includeShorts, limit: 6 });
         return { sr: job.sr, candidates: data.candidates || [] };
       } catch (_) { return { sr: job.sr, candidates: [] }; }
     });
@@ -893,6 +945,7 @@
         if (Number(c.views || 0) < Number(sr.min_views || 20000)) continue;
         const d = Number(c.duration_sec);
         if (isFinite(d) && d > MAX_DURATION_SEC) continue;
+        if (!isWithinWindowDays(c, windowDays)) continue;
         if (isExcludedByChannel(c, radarCfg)) continue;
         const row = Object.assign({}, c, {
           agency: sr.name || "热门话题",
@@ -3843,6 +3896,10 @@
   global.vcsSanitizeRadarData = sanitizeRadarData;
   global.vcsAppState = state;
   global.vcsSwitchPage = switchPage;
+  global.switchPage = switchPage;
+  global.vcsOpenManageTopics = openManageTopics;
+  global.vcsParsePublishedAgeHours = parsePublishedAgeHours;
+  global.vcsIsWithinWindowDays = isWithinWindowDays;
   global.vcsShowToast = showToast;
   global.vcsIsAiConfigured = isAiConfigured;
   global.vcsBuildFairRadarCandidates = buildFairRadarCandidates;

@@ -557,6 +557,66 @@ def extract_candidates_from_yt_initial_data(initial_data) -> list[dict]:
     return list(by_id.values())
 
 
+def youtube_sp_for_window_days(window_days: int) -> str:
+    if window_days <= 0:
+        return ""
+    if window_days <= 1:
+        return "EgQIAhAB"
+    if window_days <= 7:
+        return "EgQIAxAB"
+    if window_days <= 30:
+        return "EgQIBBAB"
+    return "EgQIBRAB"
+
+
+def parse_published_age_hours(published: str, now_ts: float | None = None) -> float | None:
+    raw = str(published or "").strip()
+    if not raw:
+        return None
+    if re.search(r"たった今|just\s*now|刚刚|剛剛", raw, re.I):
+        return 0.0
+    for pat, mult in (
+        (r"(\d+)\s*(?:秒前|seconds?\s*ago|secs?\s*ago)", 1.0 / 3600.0),
+        (r"(\d+)\s*(?:分前|分钟前|分鐘前|minutes?\s*ago|mins?\s*ago)", 1.0 / 60.0),
+        (r"(\d+)\s*(?:時間前|小时前|小時前|hours?\s*ago|hrs?\s*ago)", 1.0),
+        (r"(\d+)\s*(?:日前|天前|days?\s*ago)", 24.0),
+        (r"(\d+)\s*(?:週間前|周前|週前|weeks?\s*ago)", 24.0 * 7.0),
+        (r"(\d+)\s*(?:か月前|ヶ月前|カ月前|個月前|个月前|months?\s*ago)", 24.0 * 30.0),
+        (r"(\d+)\s*(?:年前|years?\s*ago)", 24.0 * 365.0),
+    ):
+        m = re.search(pat, raw, re.I)
+        if m:
+            return float(int(m.group(1))) * mult
+    now = time.time() if now_ts is None else float(now_ts)
+    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", raw)
+    if m:
+        try:
+            dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=datetime.timezone.utc)
+            return max(0.0, (now - dt.timestamp()) / 3600.0)
+        except Exception:
+            pass
+    m = re.match(r"^(\d{4})(\d{2})(\d{2})$", raw)
+    if m:
+        try:
+            dt = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=datetime.timezone.utc)
+            return max(0.0, (now - dt.timestamp()) / 3600.0)
+        except Exception:
+            pass
+    return None
+
+
+def filter_candidates_by_window(candidates: list[dict], window_days: int, now_ts: float | None = None) -> list[dict]:
+    if not window_days or window_days <= 0:
+        return candidates
+    max_hours = float(window_days) * 24.0
+    out = []
+    for c in candidates:
+        age_h = parse_published_age_hours(c.get("published") or c.get("upload_date") or "", now_ts=now_ts)
+        if age_h is None or age_h <= max_hours:
+            out.append(c)
+    return out
+
+
 def build_candidate_row(vid: str, c: dict, force_short: bool = False) -> dict:
     dur = max(0, int(round(float((c or {}).get("duration_sec") or 0))))
     is_short = bool((c or {}).get("is_short")) or bool(force_short)
@@ -567,6 +627,8 @@ def build_candidate_row(vid: str, c: dict, force_short: bool = False) -> dict:
         "url": f"https://www.youtube.com/watch?v={vid}",
         "title": title,
         "channel": (c or {}).get("channel") or "",
+        "published": html_lib.unescape(HTML_TAG_RE.sub("", str((c or {}).get("published") or ""))),
+        "upload_date": str((c or {}).get("upload_date") or ""),
         "views": int((c or {}).get("views") or 0),
         "duration_sec": dur,
         "duration_str": fmt_duration(dur),
@@ -592,10 +654,10 @@ def enrich_short_candidate(sid: str) -> dict:
         except Exception:
             return ""
 
-    title, views, dur = "", 0, 0
+    title, views, dur, upload_date = "", 0, 0, ""
 
     def parse_meta(h: str):
-        nonlocal title, views, dur
+        nonlocal title, views, dur, upload_date
         if not h:
             return
         if not title:
@@ -624,6 +686,10 @@ def enrich_short_candidate(sid: str) -> dict:
             dm = re.search(r'"lengthSeconds"\s*:\s*"(\d+)"', h)
             if dm:
                 dur = int(dm.group(1)) or 0
+        if not upload_date:
+            ud = re.search(r'"(?:uploadDate|publishDate)"\s*:\s*"(\d{4}-\d{2}-\d{2})', h)
+            if ud:
+                upload_date = ud.group(1)
 
     h1 = fetch_text(f"{YT_BASE}/shorts/{sid}")
     parse_meta(h1)
@@ -636,7 +702,7 @@ def enrich_short_candidate(sid: str) -> dict:
         mr = re.search(r"<title>([^<]*)</title>", h1)
         if mr:
             title = html_lib.unescape(re.sub(r"\s*-\s*YouTube\s*$", "", mr.group(1)).strip())
-    return {"id": sid, "title": title, "channel": "", "views": views, "duration_sec": dur, "is_short": True}
+    return {"id": sid, "title": title, "channel": "", "views": views, "duration_sec": dur, "upload_date": upload_date, "is_short": True}
 
 
 def validate_target_url(raw_url: str, allow_local: bool = False):
@@ -1059,9 +1125,15 @@ class Handler(BaseHTTPRequestHandler):
             limit = max(1, min(60, int((qs.get("limit") or ["30"])[0] or 30)))
         except Exception:
             limit = 30
+        try:
+            window_days = max(0, min(365, int(float((qs.get("window_days") or ["0"])[0] or 0))))
+        except Exception:
+            window_days = 0
         if not q:
-            return self.send_json({"ok": True, "query": "", "max_duration_sec": max_dur, "candidates": [], "total": 0})
-        url = f"{YT_BASE}/results?search_query={urllib.parse.quote(q)}&hl=ja&gl=JP"
+            return self.send_json({"ok": True, "query": "", "max_duration_sec": max_dur, "window_days": window_days, "candidates": [], "total": 0})
+        sp_code = youtube_sp_for_window_days(window_days)
+        sp_qs = f"&sp={sp_code}" if sp_code else ""
+        url = f"{YT_BASE}/results?search_query={urllib.parse.quote(q)}{sp_qs}&hl=ja&gl=JP"
         status, _, raw = self.upstream_fetch(url, headers={"User-Agent": UA, "Accept-Language": "ja,en;q=0.9"}, timeout=15.0)
         if status == 0:
             return self.send_json({"ok": False, "error": f"无法连接 YouTube：{raw.decode('utf-8', errors='ignore')[:200]}", "candidates": []}, 502)
@@ -1111,13 +1183,18 @@ class Handler(BaseHTTPRequestHandler):
                     d = int(info["duration_sec"])
                     row["duration_sec"] = d
                     row["duration_str"] = fmt_duration(d)
+                if info.get("upload_date") and not row.get("upload_date"):
+                    row["upload_date"] = info["upload_date"]
+                    if not row.get("published"):
+                        row["published"] = info["upload_date"]
                 row["within_11min"] = row["duration_sec"] == 0 or row["duration_sec"] <= MAX_DURATION_SEC
-        filtered = filter_candidates_by_duration(candidates, max_dur)
+        filtered = filter_candidates_by_window(filter_candidates_by_duration(candidates, max_dur), window_days)
         filtered.sort(key=lambda x: (bool(x.get("within_11min")), int(x.get("views") or 0)), reverse=True)
         return self.send_json({
             "ok": True,
             "query": q,
             "max_duration_sec": max_dur,
+            "window_days": window_days,
             "include_shorts": include_shorts,
             "candidates": filtered[:limit],
             "total": len(filtered),

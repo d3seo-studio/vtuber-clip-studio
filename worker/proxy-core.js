@@ -890,12 +890,58 @@ async function handleBiliView(request, url) {
 // ---------------------------------------------------------------------------
 // YouTube radar / resolve (纯 fetch HTML 解析)
 // ---------------------------------------------------------------------------
+export function youtubeSpForWindowDays(windowDays) {
+  const d = Number(windowDays || 0);
+  if (!isFinite(d) || d <= 0) return "";
+  if (d <= 1) return "EgQIAhAB"; // Last 24 hours (Today)
+  if (d <= 7) return "EgQIAxAB"; // This week
+  if (d <= 30) return "EgQIBBAB"; // This month
+  return "EgQIBRAB"; // This year
+}
+
+export function parsePublishedAgeHours(published, nowMs = Date.now()) {
+  const raw = String(published || "").trim();
+  if (!raw) return null;
+  if (/たった今|just\s*now|刚刚|剛剛/i.test(raw)) return 0;
+  let m;
+  if ((m = raw.match(/(\d+)\s*(?:秒前|seconds?\s*ago|secs?\s*ago)/i))) return Number(m[1]) / 3600;
+  if ((m = raw.match(/(\d+)\s*(?:分前|分钟前|分鐘前|minutes?\s*ago|mins?\s*ago)/i))) return Number(m[1]) / 60;
+  if ((m = raw.match(/(\d+)\s*(?:時間前|小时前|小時前|hours?\s*ago|hrs?\s*ago)/i))) return Number(m[1]);
+  if ((m = raw.match(/(\d+)\s*(?:日前|天前|days?\s*ago)/i))) return Number(m[1]) * 24;
+  if ((m = raw.match(/(\d+)\s*(?:週間前|周前|週前|weeks?\s*ago)/i))) return Number(m[1]) * 24 * 7;
+  if ((m = raw.match(/(\d+)\s*(?:か月前|ヶ月前|カ月前|個月前|个月前|months?\s*ago)/i))) return Number(m[1]) * 24 * 30;
+  if ((m = raw.match(/(\d+)\s*(?:年前|years?\s*ago)/i))) return Number(m[1]) * 24 * 365;
+  if ((m = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) {
+    const dt = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isFinite(dt)) return Math.max(0, (nowMs - dt) / 3600000);
+  }
+  if ((m = raw.match(/^(\d{4})(\d{2})(\d{2})$/))) {
+    const dt = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isFinite(dt)) return Math.max(0, (nowMs - dt) / 3600000);
+  }
+  return null;
+}
+
+export function filterCandidatesByWindow(candidates, windowDays, nowMs = Date.now()) {
+  const d = Number(windowDays || 0);
+  if (!isFinite(d) || d <= 0) return candidates || [];
+  const maxHours = d * 24;
+  return (candidates || []).filter((c) => {
+    if (!c) return false;
+    const ageH = parsePublishedAgeHours(c.published || c.upload_date || "", nowMs);
+    if (ageH === null) return true;
+    return ageH <= maxHours;
+  });
+}
+
 export function normalizeRadarQuery(query, opts = {}) {
   const q = String(query || "").trim();
   const maxDur = Math.min(MAX_DURATION_SEC, Number(opts.max_duration_sec) || MAX_DURATION_SEC);
   const includeShorts = opts.include_shorts === undefined ? true : Boolean(opts.include_shorts);
   const limit = Math.max(1, Math.min(60, Number(opts.limit) || 30));
-  return { q, maxDur, includeShorts, limit };
+  const rawWin = Number(opts.window_days || 0);
+  const windowDays = isFinite(rawWin) && rawWin > 0 ? Math.min(365, Math.round(rawWin)) : 0;
+  return { q, maxDur, includeShorts, limit, windowDays };
 }
 
 export function buildCandidateRow(vid, c, opts = {}) {
@@ -907,6 +953,8 @@ export function buildCandidateRow(vid, c, opts = {}) {
     url: `https://www.youtube.com/watch?v=${vid}`,
     title,
     channel: (c && c.channel) || "",
+    published: sanitizeText((c && c.published) || ""),
+    upload_date: String((c && c.upload_date) || ""),
     views: Number((c && c.views) || 0),
     duration_sec: dur,
     duration_str: fmtDuration(dur),
@@ -938,6 +986,7 @@ export async function enrichShortCandidate(sid, fetchImpl = fetch) {
   let title = "";
   let views = 0;
   let dur = 0;
+  let uploadDate = "";
   const parseMeta = (h) => {
     if (!h) return;
     if (!title) {
@@ -959,6 +1008,10 @@ export async function enrichShortCandidate(sid, fetchImpl = fetch) {
       const dm = h.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
       if (dm) dur = Number(dm[1]) || 0;
     }
+    if (!uploadDate) {
+      const ud = h.match(/"(?:uploadDate|publishDate)"\s*:\s*"(\d{4}-\d{2}-\d{2})/);
+      if (ud) uploadDate = ud[1];
+    }
   };
   parseMeta(html);
   if (!title || !views || !dur) {
@@ -969,13 +1022,14 @@ export async function enrichShortCandidate(sid, fetchImpl = fetch) {
     const mr = html.match(/<title>([^<]*)<\/title>/);
     if (mr) title = sanitizeText(mr[1].replace(/\s*-\s*YouTube\s*$/i, "").trim());
   }
-  return { id: sid, title, channel: "", views, duration_sec: dur, is_short: true };
+  return { id: sid, title, channel: "", views, duration_sec: dur, upload_date: uploadDate, is_short: true };
 }
 
 export async function buildYtRadar(query, opts = {}) {
-  const { q, maxDur, includeShorts, limit } = normalizeRadarQuery(query, opts);
-  if (!q) return { ok: true, query: "", candidates: [], total: 0, max_duration_sec: MAX_DURATION_SEC };
-  const searchUrl = `${YT_BASE}/results?search_query=${encodeURIComponent(q)}&hl=ja&gl=JP`;
+  const { q, maxDur, includeShorts, limit, windowDays } = normalizeRadarQuery(query, opts);
+  if (!q) return { ok: true, query: "", candidates: [], total: 0, max_duration_sec: MAX_DURATION_SEC, window_days: windowDays };
+  const spCode = youtubeSpForWindowDays(windowDays);
+  const searchUrl = `${YT_BASE}/results?search_query=${encodeURIComponent(q)}${spCode ? `&sp=${spCode}` : ""}&hl=ja&gl=JP`;
   const res = await fetch(searchUrl, {
     headers: { "User-Agent": UA, "Accept-Language": "ja,en;q=0.9" },
   });
@@ -1014,19 +1068,25 @@ export async function buildYtRadar(query, opts = {}) {
           row.duration_sec = info.duration_sec;
           row.duration_str = fmtDuration(info.duration_sec);
         }
+        if (info && info.upload_date && !row.upload_date) {
+          row.upload_date = info.upload_date;
+          if (!row.published) row.published = info.upload_date;
+        }
         row.within_11min = row.duration_sec === 0 || row.duration_sec <= MAX_DURATION_SEC;
       } catch (_) {}
       return row;
     }));
     void enriched;
   }
-  // Hard duration lock: server MUST filter duration_sec > 660 (Shorts with duration 0 are kept)
-  const filtered = filterCandidatesByDuration(candidates, maxDur);
+  // Hard duration lock + publish time-window lock
+  const durFiltered = filterCandidatesByDuration(candidates, maxDur);
+  const filtered = filterCandidatesByWindow(durFiltered, windowDays);
   filtered.sort((a, b) => (Number(b.within_11min) - Number(a.within_11min)) || (b.views - a.views));
   return {
     ok: true,
     query: q,
     max_duration_sec: maxDur,
+    window_days: windowDays,
     include_shorts: includeShorts,
     candidates: filtered.slice(0, limit),
     total: filtered.length,
@@ -1127,6 +1187,7 @@ export async function handleRequest(request, env = {}, ctx = {}) {
       const q = url.searchParams.get("q") || url.searchParams.get("query") || "";
       const data = await buildYtRadar(q, {
         max_duration_sec: url.searchParams.get("max_duration_sec") || MAX_DURATION_SEC,
+        window_days: url.searchParams.get("window_days") || 0,
         include_shorts: url.searchParams.get("include_shorts") !== "0",
         limit: url.searchParams.get("limit") || 30,
       });

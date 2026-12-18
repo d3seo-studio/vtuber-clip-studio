@@ -1143,6 +1143,8 @@ export async function resolveYoutube(urlOrId) {
     if (m) title = m[1];
   }
   const thumbM = html.match(/<meta property="og:image" content="([^"]+)"/);
+  const shortDesc = String(vd.shortDescription || "");
+  const sourceStreamIds = extractYtIds(shortDesc).filter((x) => x.toLowerCase() !== vid.toLowerCase()).slice(0, 6);
   return {
     ok: true,
     kind: "video",
@@ -1155,6 +1157,8 @@ export async function resolveYoutube(urlOrId) {
     duration_str: fmtDuration(dur),
     within_11min: dur > 0 && dur <= MAX_DURATION_SEC,
     over_limit: dur > MAX_DURATION_SEC,
+    description: shortDesc.slice(0, 600),
+    source_stream_ids: sourceStreamIds,
     thumbnail: thumbM ? thumbM[1] : `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
   };
 }

@@ -880,7 +880,13 @@
       for (const k of Object.keys(biliPool)) {
         const relevant = batchNames.some((n) => n && (k.includes(n) || n.includes(k)));
         if (!relevant && batchNames.length) continue;
-        compactPool[k] = (biliPool[k] || []).slice(0, 12).map((x) => ({ bvid: x.bvid, title: x.title, author: x.author }));
+        compactPool[k] = (biliPool[k] || []).slice(0, 30).map((x) => ({
+          bvid: x.bvid,
+          title: x.title,
+          author: x.author,
+          duration: x.duration || "",
+          pubdate: x.pubdate || "",
+        }));
       }
       const compactCands = batch.map((c) => ({
         id: c.id,

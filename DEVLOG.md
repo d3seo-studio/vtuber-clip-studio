@@ -26,6 +26,12 @@
 
 ## 更新记录
 
+### v0.1.9 查重机制修复（2026-12-18，缓存 20261218g）
+- 双包修复 B 站防撞车查重机制：引入更多对比数据（源流/来源信息参与比对），更不容易漏撞车。
+- 网页版：local_dev_server.py、public/js/ai-pipeline.js、public/js/app.js、worker/proxy-core.js。
+- 本地版：engine/llm.py、engine/radar.py、static/app.js。版本号升 v0.1.9。
+- 来源：用户提供的 Gemini 双包 patch。
+
 ### 本地版雷达时间筛选+管理话题路由修复（2026-12-18，不改版本号 v0.1.8）
 - engine/radar.py、static/app.js 同步网页版同款修复。来源：Gemini patch。
 

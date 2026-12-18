@@ -307,8 +307,27 @@
   // Bilibili search is fuzzy: searching a YouTube ID with no exact match
   // returns unrelated recommendations. A hit only counts when the exact
   // YouTube ID appears in its title/desc, or titles are genuinely similar.
+  function parseBiliDurationSec(dur) {
+    if (typeof dur === "number" && isFinite(dur)) return Math.max(0, Math.round(dur));
+    const s = String(dur || "").trim();
+    if (!s) return 0;
+    if (/^\d+$/.test(s)) return Number(s);
+    const parts = s.split(":").map((x) => Number(x));
+    if (parts.some((n) => !isFinite(n))) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  }
+
+  function isDurationClose(candDurSec, biliDur, tolSec = 12) {
+    const a = Number(candDurSec || 0);
+    const b = parseBiliDurationSec(biliDur);
+    return a > 0 && b > 0 && Math.abs(a - b) <= tolSec;
+  }
+
   function isVerifiedBiliHit(c, h) {
     if (!h || !h.bvid) return false;
+    if (h.match_type === "source_same_dur") return true;
     const vid = String(c.id || "").toLowerCase();
     const hay = `${h.title || ""} ${h.description || h.desc || ""} ${(h.youtube_ids || []).join(" ")}`.toLowerCase();
     if (vid && hay.includes(vid)) return true;
@@ -958,21 +977,75 @@
         if (gtaList.length >= (Number(sr.max_picks || 3) * 2)) break;
       }
     }
-    // 3) Bilibili recent pool cross-check — cover ALL targets (3 concurrent), no .slice(0, 6)
-    const biliRecent = {};
+    // 3) Bilibili recent pool (pageSize=30 per target, 1 request each, low concurrency)
+    const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+    const isRateLimitedCode = (code) => Number(code) === -412 || Number(code) === -352;
+    const biliViewCache = (state._biliViewCache = state._biliViewCache || new Map());
+    const biliSearchCache = (state._biliSearchCache = state._biliSearchCache || new Map());
+    const ytResolveCache = (state._ytResolveCache = state._ytResolveCache || new Map());
+    let biliRateLimited = false;
     let biliBlockedCode = 0;
     let biliBlockedMsg = "";
-    const biliResults = await mapPool(targets, 3, async (t) => {
+
+    const cachedBiliView = async (bvid) => {
+      if (!bvid) return null;
+      if (biliViewCache.has(bvid)) return biliViewCache.get(bvid);
+      if (biliRateLimited) return null;
+      try {
+        const v = await P.biliView(bvid, { cookie });
+        if (v && v.ok) {
+          const rec = {
+            desc: String(v.desc || "").slice(0, 600),
+            youtube_ids: Array.isArray(v.youtube_ids) ? v.youtube_ids : [],
+            author: v.author || "",
+            duration_sec: Number(v.duration_sec || 0),
+          };
+          biliViewCache.set(bvid, rec);
+          return rec;
+        }
+        if (v && isRateLimitedCode(v.code)) {
+          biliRateLimited = true;
+          if (!biliBlockedCode) { biliBlockedCode = Number(v.code); biliBlockedMsg = v.message || `B站风控(${v.code})`; }
+        }
+      } catch (_) {}
+      return null;
+    };
+
+    const cachedBiliSearchId = async (ytId) => {
+      const key = String(ytId || "").trim();
+      if (!key) return { ok: true, results: [] };
+      if (biliSearchCache.has(key)) return biliSearchCache.get(key);
+      if (biliRateLimited) return { ok: false, blocked: true, code: biliBlockedCode, message: biliBlockedMsg, results: [] };
+      try {
+        const res = await P.biliSearch(key, { pageSize: 5, cookie });
+        if (res && res.ok === false) {
+          if (isRateLimitedCode(res.code)) biliRateLimited = true;
+          if (!biliBlockedCode) { biliBlockedCode = Number(res.code !== undefined ? res.code : -1); biliBlockedMsg = res.message || res.error || ""; }
+          return { ok: false, blocked: true, code: res.code, message: res.message || res.error || "", results: [] };
+        }
+        const out = { ok: true, results: (res && res.results) || [] };
+        biliSearchCache.set(key, out);
+        return out;
+      } catch (e) {
+        return { ok: false, results: [], error: e && e.message };
+      }
+    };
+
+    const biliRecent = {};
+    const biliResults = await mapPool(targets, 2, async (t) => {
       const kw = (t.bili_kw || t.cn || "").trim();
       if (!kw) return { t, results: [], ok: true };
+      if (biliRateLimited) return { t, results: [], ok: false, code: biliBlockedCode, message: biliBlockedMsg };
       try {
-        const res = await P.biliSearch(kw, { pageSize: 10, order: "pubdate", cookie });
+        const res = await P.biliSearch(kw, { pageSize: 30, order: "pubdate", cookie });
         if (res && res.ok === false) {
+          if (isRateLimitedCode(res.code)) biliRateLimited = true;
           return { t, results: [], ok: false, code: res.code, message: res.message || res.error };
         }
-        return { t, results: (res.results || []).slice(0, 10), ok: true };
+        return { t, results: (res.results || []).slice(0, 30), ok: true };
       } catch (e) { return { t, results: [], ok: false, code: -1, message: e && e.message }; }
     });
+    const bvToPoolEntries = new Map();
     for (const br of biliResults) {
       if (!br || !br.t) continue;
       if (!br.ok && !biliBlockedCode) {
@@ -981,27 +1054,158 @@
       }
       const kw = (br.t.bili_kw || br.t.cn || "").trim();
       if (!kw) continue;
-      biliRecent[br.t.cn || kw] = (br.results || []).map((r) => ({
+      const list = (br.results || []).map((r) => ({
         bvid: r.bvid, url: r.url, title: r.title, author: r.author,
-        duration: r.duration, pubdate: r.pubdate, play: r.play, youtube_ids: [],
+        duration: r.duration, pubdate: r.pubdate, play: r.play, desc: "", youtube_ids: [],
       }));
+      biliRecent[br.t.cn || kw] = list;
+      for (const e of list) {
+        if (!e.bvid) continue;
+        if (!bvToPoolEntries.has(e.bvid)) bvToPoolEntries.set(e.bvid, []);
+        bvToPoolEntries.get(e.bvid).push(e);
+      }
     }
-    // 4) Cross-check top candidates by ID (concurrent, capped)
-    await mapPool(candidates.slice(0, 12), 3, async (c) => {
-      try {
-        const r = await crossCheckCandidateByIdWithCookie(c, cookie);
-        if (r && r.blocked && !biliBlockedCode) {
-          biliBlockedCode = r.code;
-          biliBlockedMsg = r.message || "";
+
+    // 3b) Gently enrich recent pool descriptions/youtube_ids (cached, 2 concurrent + pacing, circuit-breaks on -412/-352)
+    const poolBvs = Array.from(bvToPoolEntries.keys()).slice(0, 45);
+    await mapPool(poolBvs, 2, async (bv) => {
+      if (biliRateLimited) return;
+      const wasCached = biliViewCache.has(bv);
+      const info = await cachedBiliView(bv);
+      if (info) {
+        for (const e of (bvToPoolEntries.get(bv) || [])) {
+          e.desc = info.desc;
+          e.youtube_ids = info.youtube_ids;
         }
-      } catch (_) {}
+      }
+      if (!wasCached && !biliRateLimited) await sleepMs(180);
     });
-    // 5) Cross-check pool text hits
+
+    // 3c) Fetch YouTube clip descriptions to extract source_stream_ids (YouTube-only, 0 Bilibili quota)
+    const allCands = candidates.concat(gtaList);
+    await mapPool(allCands.slice(0, 30), 4, async (c) => {
+      if (!c || !c.id || (c.source_stream_ids && c.source_stream_ids.length)) return;
+      if (ytResolveCache.has(c.id)) {
+        c.source_stream_ids = ytResolveCache.get(c.id);
+        return;
+      }
+      try {
+        const info = await P.ytResolve(c.id);
+        const sids = (info && Array.isArray(info.source_stream_ids)) ? info.source_stream_ids : [];
+        ytResolveCache.set(c.id, sids);
+        c.source_stream_ids = sids;
+      } catch (_) {
+        c.source_stream_ids = [];
+      }
+    });
+
+    // 4) Pass A: Cross-check ALL candidates against enriched Bilibili pool (0 extra Bilibili requests)
     const ownAuthor = (radarCfg.own_bili_author || "").trim().toLowerCase();
     const allPool = [];
-    for (const arr of Object.values(biliRecent)) for (const e of arr) allPool.push(e);
+    const poolByYtId = new Map();
+    for (const arr of Object.values(biliRecent)) {
+      for (const e of arr) {
+        allPool.push(e);
+        for (const yid of (e.youtube_ids || [])) {
+          const low = String(yid || "").toLowerCase();
+          if (!low) continue;
+          if (!poolByYtId.has(low)) poolByYtId.set(low, []);
+          poolByYtId.get(low).push(e);
+        }
+      }
+    }
+    for (const c of allCands) {
+      c.bilibili_id_hits = c.bilibili_id_hits || [];
+      c.bilibili_source_hits = c.bilibili_source_hits || [];
+      const vidLow = String(c.id || "").toLowerCase();
+      // 4a) Exact clip ID in Bilibili pool description
+      if (vidLow && poolByYtId.has(vidLow)) {
+        for (const e of poolByYtId.get(vidLow)) {
+          if (!c.bilibili_id_hits.some((h) => h.bvid === e.bvid)) {
+            c.bilibili_id_hits.push(Object.assign({}, e, { match_type: "pool_yt_id" }));
+          }
+        }
+      }
+      // 4b) Source stream ID in Bilibili pool description (promote to red if duration matches within 12s)
+      for (const sid of (c.source_stream_ids || [])) {
+        const sLow = String(sid || "").toLowerCase();
+        if (!sLow || !poolByYtId.has(sLow)) continue;
+        for (const e of poolByYtId.get(sLow)) {
+          if (isDurationClose(c.duration_sec, e.duration, 12)) {
+            if (!c.bilibili_id_hits.some((h) => h.bvid === e.bvid)) {
+              c.bilibili_id_hits.push(Object.assign({}, e, { match_type: "source_same_dur", matched_source_id: sid }));
+            }
+          } else if (!c.bilibili_source_hits.some((h) => h.bvid === e.bvid)) {
+            c.bilibili_source_hits.push(Object.assign({}, e, { match_type: "recent_pool_desc", matched_source_id: sid }));
+          }
+        }
+      }
+      // 4c) Exact original title in pool
+      const orig = (c.title || "").trim().toLowerCase();
+      if (orig.length >= 6) {
+        for (const e of allPool) {
+          if (`${e.title || ""} ${e.desc || ""}`.toLowerCase().includes(orig)) {
+            if (!c.bilibili_id_hits.some((h) => h.bvid === e.bvid)) {
+              c.bilibili_id_hits.push(Object.assign({}, e, { match_type: "pool_orig_title" }));
+            }
+          }
+        }
+      }
+    }
+
+    // 5) Pass B: Throttled, deduplicated direct Bilibili search for unhit candidates (clip ID + source stream IDs)
+    // Skip candidates already matched in pool; deduplicate search keys globally; 1 concurrent + 320ms pacing + circuit breaker.
+    const unhitCands = allCands.filter((c) => !(c.bilibili_id_hits && c.bilibili_id_hits.length));
+    for (const c of unhitCands) {
+      if (biliRateLimited) break;
+      const keysToSearch = [{ key: c.id, kind: "clip" }];
+      for (const sid of (c.source_stream_ids || []).slice(0, 2)) {
+        if (sid && sid.toLowerCase() !== String(c.id || "").toLowerCase()) {
+          keysToSearch.push({ key: sid, kind: "source" });
+        }
+      }
+      for (const job of keysToSearch) {
+        if (biliRateLimited) break;
+        const wasCached = biliSearchCache.has(job.key);
+        const sr = await cachedBiliSearchId(job.key);
+        if (!wasCached && !biliRateLimited) await sleepMs(320);
+        if (!sr || !sr.ok || !sr.results.length) continue;
+        const keyLow = String(job.key).toLowerCase();
+        for (const it of sr.results.slice(0, 5)) {
+          if (!it || !it.bvid || biliRateLimited) continue;
+          const vCached = biliViewCache.has(it.bvid);
+          const vInfo = await cachedBiliView(it.bvid);
+          if (!vCached && !biliRateLimited) await sleepMs(160);
+          const h = {
+            bvid: it.bvid, url: it.url, title: it.title, author: (vInfo && vInfo.author) || it.author,
+            duration: it.duration, pubdate: it.pubdate,
+            description: (vInfo && vInfo.desc) || "",
+            youtube_ids: (vInfo && vInfo.youtube_ids) || [],
+          };
+          const hay = `${h.title || ""} ${h.description || ""} ${(h.youtube_ids || []).join(" ")}`.toLowerCase();
+          if (job.kind === "clip") {
+            h.match_type = "bili_search_yt_id";
+            if (isVerifiedBiliHit(c, h) && !c.bilibili_id_hits.some((x) => x.bvid === h.bvid)) {
+              c.bilibili_id_hits.push(h);
+            }
+          } else if (hay.includes(keyLow)) {
+            if (isDurationClose(c.duration_sec, h.duration, 12)) {
+              h.match_type = "source_same_dur";
+              h.matched_source_id = job.key;
+              if (!c.bilibili_id_hits.some((x) => x.bvid === h.bvid)) c.bilibili_id_hits.push(h);
+            } else {
+              h.match_type = "bili_search_source_id";
+              h.matched_source_id = job.key;
+              if (!c.bilibili_source_hits.some((x) => x.bvid === h.bvid)) c.bilibili_source_hits.push(h);
+            }
+          }
+        }
+        if (c.bilibili_id_hits.length) break;
+      }
+    }
+
     if (biliBlockedCode && !allPool.length) {
-      for (const c of [...candidates, ...gtaList]) {
+      for (const c of allCands) {
         const hasHits = (c.bilibili_id_hits && c.bilibili_id_hits.length) || (c.bilibili_source_hits && c.bilibili_source_hits.length);
         if (!hasHits && !c.bili_check_code) {
           c.bili_check_code = biliBlockedCode;
@@ -1009,18 +1213,9 @@
         }
       }
     }
-    for (const c of candidates) {
-      for (const e of allPool) {
-        const orig = (c.title || "").trim().toLowerCase();
-        if (orig.length >= 6 && `${e.title || ""}`.toLowerCase().includes(orig)) {
-          c.bilibili_id_hits = c.bilibili_id_hits || [];
-          if (!c.bilibili_id_hits.some((h) => h.bvid === e.bvid)) {
-            c.bilibili_id_hits.push(Object.assign({}, e, { match_type: "pool_orig_title" }));
-          }
-        }
-      }
-      if (ownAuthor) {
-        const hit = (c.bilibili_id_hits || []).find((h) => (h.author || "").trim().toLowerCase() === ownAuthor);
+    if (ownAuthor) {
+      for (const c of allCands) {
+        const hit = (c.bilibili_id_hits || []).concat(c.bilibili_source_hits || []).find((h) => (h.author || "").trim().toLowerCase() === ownAuthor);
         if (hit) c.own_hit = hit;
       }
     }

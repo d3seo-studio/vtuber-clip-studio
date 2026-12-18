@@ -1251,6 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
         title = ""
         channel = ""
         views = 0
+        short_desc = ""
         pr_m = re.search(r"var ytInitialPlayerResponse\s*=\s*(\{[\s\S]*?\});\s*(?:var|</script>)", page)
         if pr_m:
             try:
@@ -1260,12 +1261,14 @@ class Handler(BaseHTTPRequestHandler):
                 title = vd.get("title") or ""
                 channel = vd.get("author") or ""
                 views = int(vd.get("viewCount") or 0)
+                short_desc = str(vd.get("shortDescription") or "")
             except Exception:
                 pass
         if not title:
             m = re.search(r'<meta property="og:title" content="([^"]+)"', page)
             if m:
                 title = m.group(1)
+        source_stream_ids = [x for x in extract_yt_ids(short_desc) if x.lower() != vid.lower()][:6]
         return self.send_json({
             "ok": True,
             "kind": "video",
@@ -1278,6 +1281,8 @@ class Handler(BaseHTTPRequestHandler):
             "duration_str": fmt_duration(dur),
             "within_11min": 0 < dur <= MAX_DURATION_SEC,
             "over_limit": dur > MAX_DURATION_SEC,
+            "description": short_desc[:600],
+            "source_stream_ids": source_stream_ids,
             "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
         })
 

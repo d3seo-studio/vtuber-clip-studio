@@ -26,6 +26,10 @@
 
 ## 更新记录
 
+### v0.2.0 本地版懒人安装包（2026-12-19）
+- 本地版修改为懒人安装包：新增 开始.bat、1_install.bat、2_start.bat、launcher.pyw、build_portable_zip.bat，删除旧 一键安装依赖.bat 与 启动_ClipStudio.pyw；首次双击 1_install.bat 自动下载便携版 Python 并装依赖，日常双击 开始.bat 启动；build_portable_zip.bat 生成 VTuberClipStudio_Portable_Windows.zip 免安装整合包（剔除个人配置）。
+- 网页版未改动。来源：用户提供的本地版 patch。
+
 ### v0.1.9 查重机制修复（2026-12-18，缓存 20261218g）
 - 双包修复 B 站防撞车查重机制：引入更多对比数据（源流/来源信息参与比对），更不容易漏撞车。
 - 网页版：local_dev_server.py、public/js/ai-pipeline.js、public/js/app.js、worker/proxy-core.js。
